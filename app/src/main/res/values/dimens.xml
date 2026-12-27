@@ -1,0 +1,8 @@
+<resources>
+    <dimen name="picker_icon_size">46dp</dimen>
+    <dimen name="picker_quick_icon_size">44dp</dimen>
+    <dimen name="picker_cell_width">78dp</dimen>
+    <dimen name="picker_label_size">11sp</dimen>
+    <dimen name="sidebar_handle_height">96dp</dimen>
+    <dimen name="sidebar_handle_width">28dp</dimen>
+</resources>

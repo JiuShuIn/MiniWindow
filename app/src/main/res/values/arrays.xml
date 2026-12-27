@@ -1,0 +1,9 @@
+<resources>
+    <string-array name="xposedscope" translatable="false">
+        <item>android</item>
+        <item>com.android.systemui</item>
+        <item>com.android.launcher3</item>
+        <item>com.google.android.apps.nexuslauncher</item>
+        <item>com.jiushuin.miniwindow</item>
+    </string-array>
+</resources>

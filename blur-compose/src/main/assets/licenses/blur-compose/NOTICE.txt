@@ -1,0 +1,15 @@
+Haze 1.3.1 (Android rendering implementation and noise texture)
+Copyright 2023, 2024, 2025 Christopher Banes and the Haze project contributors
+Copyright 2024 Chris Banes
+Licensed under the Apache License, Version 2.0. See LICENSE.txt in this directory.
+
+Upstream project: https://github.com/chrisbanes/haze/tree/1.3.1
+Source distribution: dev.chrisbanes.haze:haze-android:1.3.1 (sources)
+Source archive SHA-256: 0ee3b77a488e5e476ca18a07ed0253080bc1727893004855642231a8389925ef
+
+The blur-compose Android port combines common and Android source sets, scopes
+symbol and resource names to this library, replaces two generated value types
+with Kotlin data classes and keeps the original progressive filtering and
+shader code. The bundled texture is unchanged apart from the resource name.
+The component API, theme, interaction and fallback policies belong to the host
+design system. The underlying rendering code is derived from Haze.

@@ -1,0 +1,10 @@
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="miniwindow_prefs.xml" />
+        <include domain="database" path="miniwindow.db" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="miniwindow_prefs.xml" />
+        <include domain="database" path="miniwindow.db" />
+    </device-transfer>
+</data-extraction-rules>

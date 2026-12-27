@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <permission
+        android:name="${applicationId}.permission.CONNECT"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.CONNECT" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:name="com.jiushuin.miniwindow.MiniWindowApplication"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.MiniWindow"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules">
+
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposedscope" />
+        <meta-data android:name="xposeddescription" android:value="@string/xposed_description" />
+
+        <activity
+            android:name="com.jiushuin.miniwindow.ui.MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="com.jiushuin.miniwindow.feature.sidebar.PickerEntryActivity"
+            android:label="@string/sidebar_open_picker"
+            android:taskAffinity=":picker"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="com.jiushuin.miniwindow.feature.sidebar.PickerTileService"
+            android:label="@string/tile_open_picker"
+            android:icon="@drawable/ic_miniwindow_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Exactly one of these two lifecycle owners supplies the sidebar. -->
+        <service
+            android:name="com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keep a user-enabled app picker and draggable sidebar available over other apps" />
+        </service>
+        <receiver android:name="com.jiushuin.miniwindow.feature.sidebar.BootStartReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true"
+            tools:ignore="AccessibilityPolicy">
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_config" />
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+        </service>
+
+        <service android:name="com.jiushuin.miniwindow.feature.notification.NotificationLaunchService" android:exported="false" />
+        <service
+            android:name="com.jiushuin.miniwindow.feature.notification.NotificationBridgeService"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name="com.jiushuin.miniwindow.ipc.RuntimeHandshakeProvider"
+            android:authorities="${applicationId}.runtime.handshake"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+        <service
+            android:name="com.jiushuin.miniwindow.ipc.WindowCommandService"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="com.jiushuin.miniwindow.ipc.WindowCommandService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

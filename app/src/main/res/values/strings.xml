@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">MiniWindow</string>
+    <string name="xposed_description">MiniWindow · Gesture launch, resizable windows and edge docking</string>
+    <string name="accessibility_desc">MiniWindow keep-alive service for sidebar and quick launch. No user data is collected.</string>
+
+    <string name="picker_all_apps">All apps</string>
+    <string name="picker_edit_apps">Edit</string>
+    <string name="picker_search_hint">Search app name</string>
+    <string name="picker_clear_search">Clear search</string>
+    <string name="picker_close">Close</string>
+    <string name="picker_empty">No matching apps</string>
+    <string name="profile_badge">User</string>
+    <string name="tile_open_picker">Open MiniWindow picker</string>
+    <string name="sidebar_open_picker">Open sidebar</string>
+    <string name="notification_bridge_channel">Window app notifications</string>
+    <string name="notification_open_window">Open in window</string>
+
+    <string name="sidebar_service_channel">Foreground service</string>
+    <string name="sidebar_service_title">MiniWindow is running</string>
+    <string name="sidebar_service_subtitle">Tap to open sidebar</string>
+
+    <string name="request_overlay_permission">Please allow "Display over other apps" for MiniWindow</string>
+    <string name="request_overlay_permission_fail">Unable to open settings, please grant overlay permission manually</string>
+    <string name="require_accessibility">Please enable accessibility service first</string>
+    <string name="require_foreground">Please make sure foreground service is running</string>
+</resources>

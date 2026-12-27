@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">MiniWindow</string>
+    <string name="xposed_description">MiniWindow · 支持手势呼出、自由缩放与贴边收纳</string>
+    <string name="accessibility_desc">MiniWindow 保活服务，用于维持侧边栏与快捷入口存活，不收集任何用户数据。</string>
+
+    <string name="picker_all_apps">所有应用</string>
+    <string name="picker_edit_apps">编辑</string>
+    <string name="picker_search_hint">搜索应用名</string>
+    <string name="picker_clear_search">清除搜索</string>
+    <string name="picker_close">关闭</string>
+    <string name="picker_empty">未找到匹配应用</string>
+    <string name="profile_badge">分身</string>
+    <string name="tile_open_picker">选择小窗应用</string>
+    <string name="sidebar_open_picker">打开侧边栏</string>
+    <string name="notification_bridge_channel">小窗应用通知</string>
+    <string name="notification_open_window">小窗打开</string>
+
+    <string name="sidebar_service_channel">前台服务通知</string>
+    <string name="sidebar_service_title">MiniWindow 正在后台运行</string>
+    <string name="sidebar_service_subtitle">点击打开侧边栏</string>
+
+    <string name="request_overlay_permission">请开启 MiniWindow 的“显示在其他应用上层”权限</string>
+    <string name="request_overlay_permission_fail">无法跳转设置，请手动开启 MiniWindow 悬浮窗权限</string>
+    <string name="require_accessibility">请先开启无障碍保活服务</string>
+    <string name="require_foreground">请确保前台保活服务正在运行</string>
+</resources>

@@ -1,0 +1,8 @@
+# Copy this file to local.properties (gitignored) and fill in your local paths.
+sdk.dir=/path/to/android/sdk
+
+# Optional release signing config. If omitted, release builds fall back to the debug key.
+# signing.storeFile=/path/to/release.jks
+# signing.storePassword=YOUR_STORE_PASSWORD
+# signing.keyAlias=YOUR_KEY_ALIAS
+# signing.keyPassword=YOUR_KEY_PASSWORD

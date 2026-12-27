@@ -1,0 +1,70 @@
+# Gradle files
+.gradle/
+.kotlin/
+build/
+*/build/
+
+# Local configuration & signing secrets
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.p8
+*.der
+*.key
+*.pem
+keystore.properties
+signing.properties
+key.properties
+secrets.properties
+.env
+.env.*
+!.env.example
+
+# Build outputs
+*.apk
+*.aab
+*.aar
+*.apks
+*.idsig
+output-metadata.json
+
+# Log / OS / IDE files
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
+captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+.idea/
+.vscode/
+.codex/
+.cursor/
+.trae/
+.windsurf/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Google Services
+google-services.json
+
+# Local workspace and scratch files
+_work/
+private/
+*.bak
+*.tmp
+
+# Local component examples and guides
+/blur-compose/examples/
+/docx/blur-compose/
+/docx/media/README.md
+
+# Local agent / assistant files
+openspec/
+*claude*
+*CLAUDE*
+AGENTS.md
