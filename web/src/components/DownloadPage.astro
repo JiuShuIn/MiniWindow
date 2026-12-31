@@ -61,7 +61,7 @@ const sourceBtnText = latest.sourceSizeLabel
       is:inline
       type="application/json"
       data-local-changelogs
-      set:html={JSON.stringify(localChangelogsMap)}
+      set:html={JSON.stringify(localChangelogsMap).replace(/</g, '\\u003c')}
     />
     <!-- Latest Release Band -->
     <section class="pt-10 pb-12 sm:pt-16 sm:pb-20">

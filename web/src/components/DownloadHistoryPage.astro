@@ -60,7 +60,7 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
       is:inline
       type="application/json"
       data-local-changelogs
-      set:html={JSON.stringify(localChangelogsMap)}
+      set:html={JSON.stringify(localChangelogsMap).replace(/</g, '\\u003c')}
     />
     <section class="pt-10 pb-8 sm:pt-16 sm:pb-12">
       <a

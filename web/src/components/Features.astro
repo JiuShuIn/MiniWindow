@@ -344,7 +344,10 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
       clearProgrammatic();
       programmaticTarget = clamped;
       settleTimer = window.setTimeout(clearProgrammatic, Math.max(1100, distSlides * 420));
-      track.scrollTo({ left: getSlideScrollLeft(clamped), behavior: 'smooth' });
+      track.scrollTo({
+        left: getSlideScrollLeft(clamped),
+        behavior: prefersReduced ? 'auto' : 'smooth',
+      });
       syncUI(clamped, resetTimer);
     };
 
@@ -464,7 +467,9 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
         if (nextWidth !== lastTrackWidth) {
           lastTrackWidth = nextWidth;
           if (programmaticTarget === null) {
+            track.style.scrollBehavior = 'auto';
             track.scrollLeft = getSlideScrollLeft(activeIdx);
+            track.style.scrollBehavior = '';
           }
           return;
         }

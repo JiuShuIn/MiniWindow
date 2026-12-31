@@ -32,12 +32,9 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-const EXIT_OVERSHOOT = 2;
+const WHEEL_EXIT_OVERSHOOT = 160;
+const TOUCH_EXIT_OVERSHOOT = 120;
 const REVERSE_ENTRY_MARGIN = 12;
-
-function getCinemaMaxY(range: CinemaScrollRange): number {
-  return Math.min(getMaxDocScroll(), range.end + EXIT_OVERSHOOT);
-}
 
 /**
  * Non-trapping scroll speed & inertia limiter scoped strictly to the pinned ScrollCinema range.
@@ -54,6 +51,9 @@ export function attachCinemaScrollLimiter(
   let lastProgrammaticFromY: number | null = null;
   let lastProgrammaticToY: number | null = null;
   let virtualY = 0;
+  let wheelVirtualY = 0;
+  let stallFrames = 0;
+  let lastObservedActualY = 0;
 
   // Touch gesture state
   let touchActive = false;
@@ -82,6 +82,7 @@ export function attachCinemaScrollLimiter(
     inertiaVelocity = 0;
     inertiaRemaining = 0;
     lastFrameTime = 0;
+    stallFrames = 0;
     prevProgrammaticFromY = null;
     prevProgrammaticToY = null;
     lastProgrammaticFromY = null;
@@ -95,10 +96,9 @@ export function attachCinemaScrollLimiter(
     touchVelocity = 0;
   };
 
-  const applyScroll = (rawY: number, range: CinemaScrollRange): number => {
+  const applyScroll = (rawY: number, minY: number, maxY: number): number => {
     const beforeY = window.scrollY;
-    const maxY = getCinemaMaxY(range);
-    const nextY = clamp(rawY, range.start, Math.max(range.start, maxY));
+    const nextY = clamp(rawY, minY, Math.max(minY, maxY));
     prevProgrammaticFromY = lastProgrammaticFromY;
     prevProgrammaticToY = lastProgrammaticToY;
     lastProgrammaticFromY = beforeY;
@@ -118,7 +118,8 @@ export function attachCinemaScrollLimiter(
     const dt = lastFrameTime ? Math.min(34, Math.max(1, now - lastFrameTime)) : 16.67;
     lastFrameTime = now;
 
-    const maxY = getCinemaMaxY(range);
+    const maxDocY = getMaxDocScroll();
+    const maxY = Math.min(maxDocY, Math.max(virtualY, range.end + TOUCH_EXIT_OVERSHOOT));
 
     if (
       Math.abs(inertiaVelocity) < 0.02 ||
@@ -136,10 +137,22 @@ export function attachCinemaScrollLimiter(
     }
 
     const prevY = virtualY;
-    virtualY = applyScroll(prevY + delta, range);
+    virtualY = applyScroll(prevY + delta, range.start, maxY);
     const moved = Math.abs(virtualY - prevY);
     inertiaRemaining = Math.max(0, inertiaRemaining - moved);
     inertiaVelocity *= Math.pow(0.935, dt / 16.67);
+
+    const actualAfter = window.scrollY;
+    if (Math.abs(actualAfter - lastObservedActualY) >= 0.05) {
+      lastObservedActualY = actualAfter;
+      stallFrames = 0;
+    } else if (Math.abs(virtualY - actualAfter) > 2.5) {
+      stallFrames += 1;
+      if (stallFrames >= 4) {
+        stopMotion();
+        return;
+      }
+    }
 
     if (moved < 0.25 && Math.abs(delta) > 0.5) {
       stopMotion();
@@ -161,26 +174,42 @@ export function attachCinemaScrollLimiter(
     const dt = lastFrameTime ? Math.min(34, Math.max(1, now - lastFrameTime)) : 16.67;
     lastFrameTime = now;
 
-    const currentY = window.scrollY;
-    const maxY = getCinemaMaxY(range);
-    wheelTargetY = clamp(wheelTargetY, range.start, Math.max(range.start, maxY));
+    const minY = range.start;
+    const maxDocY = getMaxDocScroll();
+    wheelTargetY = clamp(wheelTargetY, minY, Math.max(minY, maxDocY));
 
-    const diff = wheelTargetY - currentY;
-    if (Math.abs(diff) < 0.5) {
-      applyScroll(wheelTargetY, range);
+    const diff = wheelTargetY - wheelVirtualY;
+    if (Math.abs(diff) <= 1.25) {
+      const finalY =
+        diff > 0
+          ? Math.min(maxDocY, Math.ceil(wheelTargetY))
+          : diff < 0
+            ? Math.max(minY, Math.floor(wheelTargetY))
+            : wheelTargetY;
+      applyScroll(finalY, minY, maxDocY);
       stopMotion();
       return;
     }
 
     const maxSpeedPxPerMs = (vh * 1.45) / 1000;
-    const maxStep = maxSpeedPxPerMs * dt;
+    const maxStep = Math.max(1.5, maxSpeedPxPerMs * dt);
     const eased = diff * Math.min(1, dt / 68);
-    const step = clamp(eased, -maxStep, maxStep);
-    const nextY = applyScroll(currentY + step, range);
+    const minStep = Math.min(Math.abs(diff), 1.25);
+    const rawStep = Math.abs(eased) < minStep ? Math.sign(diff) * minStep : eased;
+    const step = clamp(rawStep, -maxStep, maxStep);
+    wheelVirtualY = clamp(wheelVirtualY + step, minY, Math.max(minY, maxDocY));
+    applyScroll(wheelVirtualY, minY, maxDocY);
 
-    if (Math.abs(nextY - currentY) < 0.2 && Math.abs(diff) > 1) {
-      stopMotion();
-      return;
+    const actualAfter = window.scrollY;
+    if (Math.abs(actualAfter - lastObservedActualY) >= 0.05) {
+      lastObservedActualY = actualAfter;
+      stallFrames = 0;
+    } else if (Math.abs(wheelVirtualY - actualAfter) > 2.5) {
+      stallFrames += 1;
+      if (stallFrames >= 4) {
+        stopMotion();
+        return;
+      }
     }
 
     rafId = window.requestAnimationFrame(stepWheel);
@@ -272,7 +301,7 @@ export function attachCinemaScrollLimiter(
     const vh = Math.max(320, window.innerHeight || document.documentElement.clientHeight);
     const maxStep = Math.max(32, dt * vh * 0.0042);
     const clampedDelta = clamp(rawDeltaScroll, -maxStep, maxStep);
-    virtualY = applyScroll(virtualY + clampedDelta, range);
+    virtualY = applyScroll(virtualY + clampedDelta, range.start, getMaxDocScroll());
 
     const instantVel = clampedDelta / dt;
     touchVelocity = touchVelocity === 0 ? instantVel : touchVelocity * 0.4 + instantVel * 0.6;
@@ -292,8 +321,9 @@ export function attachCinemaScrollLimiter(
     if (!range) return;
 
     const currentY = window.scrollY;
-    const maxY = getCinemaMaxY(range);
-    if ((rawVel > 0 && currentY >= maxY - 1) || (rawVel < 0 && currentY <= range.start + 1)) {
+    const maxDocY = getMaxDocScroll();
+    const maxInertiaY = Math.min(maxDocY, range.end + TOUCH_EXIT_OVERSHOOT);
+    if ((rawVel > 0 && currentY >= maxInertiaY - 1) || (rawVel < 0 && currentY <= range.start + 1)) {
       return;
     }
 
@@ -304,7 +334,9 @@ export function attachCinemaScrollLimiter(
     if (Math.abs(clampedVel) < 0.08) return;
 
     mode = 'touch-inertia';
-    virtualY = currentY;
+    virtualY = Math.max(range.start, currentY);
+    lastObservedActualY = currentY;
+    stallFrames = 0;
     inertiaVelocity = clampedVel;
     inertiaRemaining = vh * 0.55;
     lastFrameTime = 0;
@@ -333,21 +365,45 @@ export function attachCinemaScrollLimiter(
     else if (e.deltaMode === 2) normalizedDelta *= vh;
 
     // Yield to native scroll outside active ScrollCinema boundaries in current direction
-    if (currentY <= range.start + 1 && normalizedDelta < 0) return;
-    if (currentY >= range.end - 1 && normalizedDelta > 0) return;
-    if (currentY > range.end + REVERSE_ENTRY_MARGIN) return;
+    if (currentY <= range.start + 1 && normalizedDelta < 0) {
+      stopMotion();
+      return;
+    }
+    if (currentY >= range.end - 1 && normalizedDelta > 0) {
+      stopMotion();
+      return;
+    }
+    if (currentY > range.end + REVERSE_ENTRY_MARGIN) {
+      stopMotion();
+      return;
+    }
 
     if (e.cancelable) e.preventDefault();
 
     const clampedEventDelta = clamp(normalizedDelta, -150, 150);
-    const baseY = mode === 'wheel' ? wheelTargetY : currentY;
+    if (mode === 'touch-inertia') {
+      stopMotion();
+    }
+
+    const reversed = mode === 'wheel' && (wheelTargetY - currentY) * clampedEventDelta < 0;
+    const baseY = mode === 'wheel' && !reversed ? wheelTargetY : Math.max(range.start, currentY);
+    if (mode !== 'wheel' || reversed) {
+      wheelVirtualY = Math.max(range.start, currentY);
+      lastObservedActualY = currentY;
+      stallFrames = 0;
+    }
+
+    const maxDocY = getMaxDocScroll();
+    const maxWheelY = Math.min(
+      maxDocY,
+      Math.max(baseY, range.end + Math.max(WHEEL_EXIT_OVERSHOOT, Math.abs(clampedEventDelta)))
+    );
     const maxLead = vh * 0.7;
-    const maxY = getCinemaMaxY(range);
 
     wheelTargetY = clamp(
       clamp(baseY + clampedEventDelta, currentY - maxLead, currentY + maxLead),
       range.start,
-      Math.max(range.start, maxY)
+      Math.max(range.start, maxWheelY)
     );
 
     if (mode !== 'wheel') {

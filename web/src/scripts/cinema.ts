@@ -35,6 +35,7 @@ class SequenceCanvasController {
   private activeSlots: SequenceSlot[];
   private frames = new Map<string, (HTMLImageElement | null)[]>();
   private requested = new Set<string>();
+  private failedRetries = new Map<string, number>();
   private preloadPhase = new Map<string, number>();
   private isMobileTier: boolean;
   private lastPaintedKey = '';
@@ -68,6 +69,7 @@ class SequenceCanvasController {
     this.isMobileTier = nextMobile;
     this.frames.clear();
     this.requested.clear();
+    this.failedRetries.clear();
     this.preloadPhase.clear();
     this.lastPaintedKey = '';
     if (this.hasActiveSequences) {
@@ -105,9 +107,15 @@ class SequenceCanvasController {
       }
     };
     img.onerror = () => {
-      if (tier === this.isMobileTier) {
-        this.requested.delete(key);
-      }
+      if (tier !== this.isMobileTier) return;
+      const retries = this.failedRetries.get(key) ?? 0;
+      if (retries >= 2) return;
+      this.failedRetries.set(key, retries + 1);
+      window.setTimeout(() => {
+        if (tier === this.isMobileTier) {
+          this.requested.delete(key);
+        }
+      }, 4000);
     };
   }
 
@@ -708,7 +716,14 @@ function initScrollCinema() {
     });
 
     attachCinemaScrollLimiter(() => {
-      if (!activeTrigger || !Number.isFinite(activeTrigger.end)) return null;
+      if (
+        !activeTrigger ||
+        !Number.isFinite(activeTrigger.start) ||
+        !Number.isFinite(activeTrigger.end) ||
+        activeTrigger.end <= activeTrigger.start
+      ) {
+        return null;
+      }
       return { start: activeTrigger.start, end: activeTrigger.end };
     });
 

@@ -528,6 +528,14 @@ function transformMarkdownOutsideCode(content, fn) {
   return parts.map((part, idx) => (idx % 2 === 1 ? part : fn(part))).join('');
 }
 
+function headingSlug(text) {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-');
+}
+
 function transformProse(md, sourceRelPath) {
   return transformMarkdownOutsideCode(md, (chunk) => {
     let out = chunk.replace(/\r\n/g, '\n');
@@ -554,6 +562,12 @@ function transformProse(md, sourceRelPath) {
       const figcaption = caption ? `<figcaption>${caption}</figcaption>` : '';
       return `<figure class="mw-doc-figure mw-doc-figure-single"><img src="${src}" alt="${alt}" loading="lazy" decoding="async" />${figcaption}</figure>`;
     });
+
+    out = out.replace(
+      /<a\s+name="([^"]+)"><\/a>([ \t]*\n+)((#{1,6})\s+([^\n]+))/gi,
+      (all, anchorId, _gap, fullHeading, _hashes, headingText) =>
+        headingSlug(headingText) === anchorId.toLowerCase() ? fullHeading : all
+    );
 
     out = out.replace(/<a\s+name="([^"]+)"><\/a>/gi, '<span id="$1" class="mw-anchor"></span>');
 
