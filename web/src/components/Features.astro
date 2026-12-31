@@ -221,6 +221,7 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
     let activeIdx = 0;
     let inViewport = false;
     let userPaused = prefersReduced;
+    let isInteracting = false;
     let autoTimer = 0;
     let lastResetKey = -1;
     let programmaticTarget: number | null = null;
@@ -271,7 +272,12 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
     };
 
     const shouldAutoPlay = () =>
-      inViewport && !document.hidden && !userPaused && !prefersReduced && slides.length > 1;
+      inViewport &&
+      !document.hidden &&
+      !userPaused &&
+      !isInteracting &&
+      !prefersReduced &&
+      slides.length > 1;
 
     const scheduleAutoAdvance = (forceReset = false) => {
       stopAutoTimer();
@@ -356,9 +362,26 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
       return best;
     };
 
+    const onTouchRelease = () => {
+      if (!isInteracting) return;
+      isInteracting = false;
+      scheduleAutoAdvance(true);
+    };
+
     track.addEventListener('pointerdown', clearProgrammatic, { passive: true });
     track.addEventListener('wheel', clearProgrammatic, { passive: true });
-    track.addEventListener('touchstart', clearProgrammatic, { passive: true });
+    track.addEventListener(
+      'touchstart',
+      () => {
+        clearProgrammatic();
+        isInteracting = true;
+        stopAutoTimer();
+        root.dataset.carouselPaused = 'true';
+      },
+      { passive: true }
+    );
+    track.addEventListener('touchend', onTouchRelease, { passive: true });
+    track.addEventListener('touchcancel', onTouchRelease, { passive: true });
     track.addEventListener('scrollend', () => {
       if (programmaticTarget !== null) {
         clearProgrammatic();
@@ -411,6 +434,13 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
       scheduleAutoAdvance(true);
     });
 
+    window.addEventListener('pageshow', (e) => {
+      if (!e.persisted) return;
+      isInteracting = false;
+      syncVideos();
+      scheduleAutoAdvance(true);
+    });
+
     if ('IntersectionObserver' in window) {
       const io = new IntersectionObserver(
         (entries) => {
@@ -428,7 +458,16 @@ const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
     }
 
     if ('ResizeObserver' in window) {
+      let lastTrackWidth = track.clientWidth;
       new ResizeObserver(() => {
+        const nextWidth = track.clientWidth;
+        if (nextWidth !== lastTrackWidth) {
+          lastTrackWidth = nextWidth;
+          if (programmaticTarget === null) {
+            track.scrollLeft = getSlideScrollLeft(activeIdx);
+          }
+          return;
+        }
         if (programmaticTarget !== null) return;
         syncUI(computeClosest());
       }).observe(track);

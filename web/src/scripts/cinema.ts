@@ -5,6 +5,7 @@ import {
   getShowcaseManifest,
   type SequenceSlot,
 } from '../data/showcaseManifest';
+import { attachCinemaScrollLimiter } from './cinemaScrollLimiter';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -38,18 +39,22 @@ class SequenceCanvasController {
   private isMobileTier: boolean;
   private lastPaintedKey = '';
   private lastProgress = -1;
+  private firstStart = 0.14;
+  private lastEnd = 0.92;
 
   constructor(canvas: HTMLCanvasElement | null, manifest: SequenceSlot[]) {
     this.canvas = canvas;
-    this.ctx = canvas ? canvas.getContext('2d') : null;
+    this.ctx = canvas ? canvas.getContext('2d', { alpha: false }) : null;
     this.activeSlots = manifest.filter((s) => s.enabled && s.frameCount > 0);
     this.isMobileTier = window.innerWidth < 768;
 
+    if (this.activeSlots.length > 0) {
+      this.firstStart = Math.min(...this.activeSlots.map((s) => s.startProgress));
+      this.lastEnd = Math.max(...this.activeSlots.map((s) => s.endProgress));
+    }
+
     if (this.hasActiveSequences) {
       this.requestFrame(this.activeSlots[0], 0);
-      if (this.lastProgress >= 0.135) {
-        this.update(this.lastProgress);
-      }
     }
   }
 
@@ -67,7 +72,7 @@ class SequenceCanvasController {
     this.lastPaintedKey = '';
     if (this.hasActiveSequences) {
       this.requestFrame(this.activeSlots[0], 0);
-      if (this.lastProgress >= 0.135) {
+      if (this.lastProgress >= this.firstStart && this.lastProgress <= this.lastEnd + 0.025) {
         this.update(this.lastProgress);
       }
     }
@@ -83,18 +88,25 @@ class SequenceCanvasController {
   }
 
   private requestFrame(slot: SequenceSlot, zeroIdx: number) {
-    const key = `${this.isMobileTier ? 'm' : 'd'}:${slot.id}:${zeroIdx}`;
+    const tier = this.isMobileTier;
+    const key = `${tier ? 'm' : 'd'}:${slot.id}:${zeroIdx}`;
     if (this.requested.has(key)) return;
     this.requested.add(key);
 
     const arr = this.ensureArray(slot);
     const img = new Image();
     img.decoding = 'async';
-    img.src = formatSequenceFrameUrl(slot, zeroIdx + 1, this.isMobileTier);
+    img.src = formatSequenceFrameUrl(slot, zeroIdx + 1, tier);
     img.onload = () => {
+      if (tier !== this.isMobileTier) return;
       arr[zeroIdx] = img;
-      if (this.lastProgress >= 0.135 && this.lastProgress <= 0.945) {
+      if (this.lastProgress >= this.firstStart && this.lastProgress <= this.lastEnd + 0.025) {
         this.update(this.lastProgress);
+      }
+    };
+    img.onerror = () => {
+      if (tier === this.isMobileTier) {
+        this.requested.delete(key);
       }
     };
   }
@@ -163,11 +175,13 @@ class SequenceCanvasController {
     );
 
     if (!slot) {
-      if (progress < 0.135) {
+      if (progress < this.firstStart) {
         this.canvas.style.opacity = '0';
-      } else if (progress > 0.92) {
-        const fadeOut = Math.max(0, 1 - (progress - 0.92) / 0.025);
+      } else if (progress > this.lastEnd) {
+        const fadeOut = Math.max(0, 1 - (progress - this.lastEnd) / 0.025);
         this.canvas.style.opacity = fadeOut.toFixed(3);
+      } else {
+        this.canvas.style.opacity = '0';
       }
       return;
     }
@@ -194,7 +208,6 @@ class SequenceCanvasController {
     const key = `${this.isMobileTier ? 'm' : 'd'}:${slot.id}:${found.idx}`;
     if (key !== this.lastPaintedKey) {
       this.lastPaintedKey = key;
-      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
       this.ctx.drawImage(found.frame, 0, 0, this.canvas.width, this.canvas.height);
     }
     this.canvas.style.opacity = '1';
@@ -394,6 +407,7 @@ function initScrollCinema() {
     };
 
     const mm = gsap.matchMedia();
+    let activeTrigger: ScrollTrigger | null = null;
 
     // -----------------------------------------------------------------------
     // DESKTOP (>= 1024px): Alternating Stage + Macro Camera Zoom + Split Climax
@@ -569,7 +583,10 @@ function initScrollCinema() {
       addMaskActChoreography(tl, acts[2], 56.5, 70, 1.04, true);
       addMaskActChoreography(tl, acts[3], 74.5, 88, 1.01, true);
 
+      activeTrigger = tl.scrollTrigger ?? null;
+
       return () => {
+        if (activeTrigger === tl.scrollTrigger) activeTrigger = null;
         tl.kill();
       };
     });
@@ -590,8 +607,8 @@ function initScrollCinema() {
           pin: stage,
           pinSpacing: true,
           start: 'top top',
-          end: () => `+=${Math.round(window.innerHeight * 4.0)}`,
-          scrub: 0.4,
+          end: () => `+=${Math.round(window.innerHeight * 4.8)}`,
+          scrub: 0.45,
           anticipatePin: 1,
           invalidateOnRefresh: true,
           onUpdate: (self) => handleProgress(self.progress),
@@ -624,7 +641,10 @@ function initScrollCinema() {
       addMaskActChoreography(tl, acts[2], 56.5, 70, 1.02, false);
       addMaskActChoreography(tl, acts[3], 74.5, 88, 1.0, false);
 
+      activeTrigger = tl.scrollTrigger ?? null;
+
       return () => {
+        if (activeTrigger === tl.scrollTrigger) activeTrigger = null;
         tl.kill();
       };
     });
@@ -645,8 +665,8 @@ function initScrollCinema() {
           pin: stage,
           pinSpacing: true,
           start: 'top top',
-          end: () => `+=${Math.round(window.innerHeight * 3.3)}`,
-          scrub: 0.3,
+          end: () => `+=${Math.round(window.innerHeight * 4.5)}`,
+          scrub: 0.4,
           anticipatePin: 1,
           invalidateOnRefresh: true,
           onUpdate: (self) => handleProgress(self.progress),
@@ -679,9 +699,17 @@ function initScrollCinema() {
       addMaskActChoreography(tl, acts[2], 56.5, 70, 1.0, false);
       addMaskActChoreography(tl, acts[3], 74.5, 88, 1.0, false);
 
+      activeTrigger = tl.scrollTrigger ?? null;
+
       return () => {
+        if (activeTrigger === tl.scrollTrigger) activeTrigger = null;
         tl.kill();
       };
+    });
+
+    attachCinemaScrollLimiter(() => {
+      if (!activeTrigger || !Number.isFinite(activeTrigger.end)) return null;
+      return { start: activeTrigger.start, end: activeTrigger.end };
     });
 
     const refresh = () => {
@@ -695,9 +723,26 @@ function initScrollCinema() {
     }
 
     let orientTimer: number | undefined;
-    window.addEventListener('orientationchange', () => {
+    let lastViewportWidth = window.innerWidth;
+    const scheduleRefresh = (delay = 180) => {
       window.clearTimeout(orientTimer);
-      orientTimer = window.setTimeout(refresh, 240);
+      orientTimer = window.setTimeout(refresh, delay);
+    };
+
+    window.addEventListener('orientationchange', () => scheduleRefresh(240));
+    window.screen?.orientation?.addEventListener?.('change', () => scheduleRefresh(240));
+    window.addEventListener(
+      'resize',
+      () => {
+        if (window.innerWidth !== lastViewportWidth) {
+          lastViewportWidth = window.innerWidth;
+          scheduleRefresh(200);
+        }
+      },
+      { passive: true }
+    );
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) window.requestAnimationFrame(refresh);
     });
   } catch {
     section.dataset.cinemaMode = 'static';

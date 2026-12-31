@@ -4,12 +4,50 @@
  */
 interface DropdownEntry {
   root: HTMLElement;
+  trigger: HTMLButtonElement;
   close: () => void;
 }
 
 const activeDropdowns: DropdownEntry[] = [];
+let globalListenersBound = false;
+
+function bindGlobalDropdownListeners(): void {
+  if (globalListenersBound) return;
+  globalListenersBound = true;
+
+  const closeOutside = (e: Event) => {
+    const target = e.target as Node | null;
+    for (const entry of activeDropdowns) {
+      if (entry.root.dataset.open !== 'true') continue;
+      if (!target || !entry.root.contains(target)) {
+        entry.close();
+      }
+    }
+  };
+
+  document.addEventListener('pointerdown', closeOutside, true);
+  document.addEventListener('click', closeOutside);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const entry of activeDropdowns) {
+      if (entry.root.dataset.open === 'true') {
+        entry.close();
+        entry.trigger.focus({ preventScroll: true });
+      }
+    }
+  });
+
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    for (const entry of activeDropdowns) {
+      entry.close();
+    }
+  });
+}
 
 export function initGithubMenus(): void {
+  bindGlobalDropdownListeners();
   const roots = document.querySelectorAll<HTMLElement>('[data-github-menu], [data-dropdown-menu]');
 
   for (const root of roots) {
@@ -50,7 +88,7 @@ export function initGithubMenus(): void {
       popover.setAttribute('aria-hidden', String(!open));
     };
 
-    activeDropdowns.push({ root, close: closeSelf });
+    activeDropdowns.push({ root, trigger, close: closeSelf });
 
     root.addEventListener('pointerenter', (e) => {
       if (e.pointerType === 'touch') return;
@@ -87,20 +125,6 @@ export function initGithubMenus(): void {
       const next = e.relatedTarget as Node | null;
       if (next && root.contains(next)) return;
       if (!pinnedByClick) setOpen(false);
-    });
-
-    document.addEventListener('click', (e) => {
-      if (root.dataset.open !== 'true') return;
-      if (!root.contains(e.target as Node)) {
-        closeSelf();
-      }
-    });
-
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && root.dataset.open === 'true') {
-        closeSelf();
-        trigger.focus({ preventScroll: true });
-      }
     });
   }
 }

@@ -61,7 +61,8 @@ import BrandMark from '../components/BrandMark.astro';
 
   <script is:inline>
     (() => {
-      if (!window.location.pathname.startsWith('/en')) return;
+      const pathname = window.location.pathname;
+      if (pathname !== '/en' && !pathname.startsWith('/en/')) return;
       document.documentElement.lang = 'en';
       document.title = '404 — MiniWindow';
       const brand = document.querySelector('[data-404-brand]');

@@ -91,8 +91,12 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
       // Sticky header scroll elevation state
       const siteHeader = document.querySelector<HTMLElement>('[data-site-header]');
       if (siteHeader) {
+        let lastScrolled: boolean | null = null;
         const updateHeader = () => {
-          siteHeader.dataset.scrolled = window.scrollY > 12 ? 'true' : 'false';
+          const next = window.scrollY > 12;
+          if (next === lastScrolled) return;
+          lastScrolled = next;
+          siteHeader.dataset.scrolled = String(next);
         };
         updateHeader();
         window.addEventListener('scroll', updateHeader, { passive: true });
@@ -100,24 +104,43 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
 
       // Scroll reveal observer with anchor-jump / fast-scroll safety net
       const revealItems = Array.from(document.querySelectorAll<HTMLElement>('[data-reveal]'));
-      const revealPassed = () => {
-        const viewportH = window.innerHeight || document.documentElement.clientHeight;
-        for (const el of revealItems) {
-          if (el.classList.contains('is-visible')) continue;
-          const rect = el.getBoundingClientRect();
-          if (rect.top <= viewportH + 120 || rect.bottom <= 0) {
-            el.classList.add('is-visible');
+      if ('IntersectionObserver' in window && revealItems.length > 0) {
+        const remaining = new Set<HTMLElement>(revealItems);
+        let observer: IntersectionObserver | null = null;
+
+        const cleanupRevealListeners = () => {
+          if (observer) {
+            observer.disconnect();
+            observer = null;
+          }
+          window.removeEventListener('hashchange', revealPassed);
+          window.removeEventListener('scroll', revealPassed);
+          window.removeEventListener('scrollend', revealPassed);
+        };
+
+        const markVisible = (el: HTMLElement) => {
+          if (!remaining.has(el)) return;
+          el.classList.add('is-visible');
+          remaining.delete(el);
+          observer?.unobserve(el);
+          if (remaining.size === 0) cleanupRevealListeners();
+        };
+
+        function revealPassed() {
+          const viewportH = window.innerHeight || document.documentElement.clientHeight;
+          for (const el of Array.from(remaining)) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top <= viewportH + 120 || rect.bottom <= 0) {
+              markVisible(el);
+            }
           }
         }
-      };
 
-      if ('IntersectionObserver' in window && revealItems.length > 0) {
-        const observer = new IntersectionObserver(
+        observer = new IntersectionObserver(
           (entries) => {
             for (const entry of entries) {
               if (entry.isIntersecting) {
-                entry.target.classList.add('is-visible');
-                observer.unobserve(entry.target);
+                markVisible(entry.target as HTMLElement);
               }
             }
           },
@@ -125,18 +148,20 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
         );
         for (const el of revealItems) observer.observe(el);
         revealPassed();
-        window.addEventListener('hashchange', revealPassed);
-        window.addEventListener('scroll', revealPassed, { passive: true });
-        window.addEventListener('scrollend', revealPassed, { passive: true });
+        if (remaining.size > 0) {
+          window.addEventListener('hashchange', revealPassed);
+          window.addEventListener('scroll', revealPassed, { passive: true });
+          window.addEventListener('scrollend', revealPassed, { passive: true });
+        }
         for (const anchor of document.querySelectorAll('a[href^="#"]')) {
           anchor.addEventListener('click', () => {
             const targetId = anchor.getAttribute('href')?.slice(1);
             if (!targetId) return;
             const target = document.getElementById(targetId);
             if (!target) return;
-            if (target.hasAttribute('data-reveal')) target.classList.add('is-visible');
+            if (target.hasAttribute('data-reveal')) markVisible(target);
             for (const child of target.querySelectorAll<HTMLElement>('[data-reveal]')) {
-              child.classList.add('is-visible');
+              markVisible(child);
             }
           });
         }
@@ -201,9 +226,11 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
         });
       }
 
-      darkMQ.addEventListener('change', () => {
-        if (readPref() === 'auto') applyTheme('auto', false);
-      });
+      if (typeof darkMQ.addEventListener === 'function') {
+        darkMQ.addEventListener('change', () => {
+          if (readPref() === 'auto') applyTheme('auto', false);
+        });
+      }
 
       window.addEventListener('storage', (e) => {
         if (e.key === 'starlight-theme') {
@@ -211,21 +238,27 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
         }
       });
 
+      window.addEventListener('pageshow', (e) => {
+        if (e.persisted) applyTheme(readPref(), false);
+      });
+
       // Mobile slide-over sidebar drawer
       const menuBtn = document.querySelector<HTMLButtonElement>('[data-menu-toggle]');
       const sidebar = document.getElementById('mobile-sidebar');
       const closeButtons = document.querySelectorAll<HTMLElement>('[data-menu-close]');
+      const backdrop = sidebar?.querySelector<HTMLElement>('.mw-sidebar-backdrop');
 
       if (menuBtn && sidebar) {
-        const setOpen = (open: boolean) => {
+        const setOpen = (open: boolean, restoreFocus = true) => {
           sidebar.dataset.open = String(open);
           sidebar.setAttribute('aria-hidden', String(!open));
           menuBtn.setAttribute('aria-expanded', String(open));
+          root.classList.toggle('mw-sidebar-open', open);
           document.body.classList.toggle('mw-sidebar-open', open);
           if (open) {
             const firstFocusable = sidebar.querySelector<HTMLElement>('button, a');
             firstFocusable?.focus({ preventScroll: true });
-          } else {
+          } else if (restoreFocus) {
             menuBtn.focus({ preventScroll: true });
           }
         };
@@ -234,23 +267,37 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
           setOpen(sidebar.dataset.open !== 'true');
         });
 
+        backdrop?.addEventListener(
+          'touchmove',
+          (e) => {
+            if (e.cancelable) e.preventDefault();
+          },
+          { passive: false }
+        );
+
         for (const el of closeButtons) {
-          el.addEventListener('click', () => setOpen(false));
+          el.addEventListener('click', () => setOpen(false, true));
         }
 
         for (const link of sidebar.querySelectorAll('a')) {
-          link.addEventListener('click', () => setOpen(false));
+          link.addEventListener('click', () => setOpen(false, false));
         }
 
         window.addEventListener('keydown', (e) => {
           if (e.key === 'Escape' && sidebar.dataset.open === 'true') {
-            setOpen(false);
+            setOpen(false, true);
           }
         });
 
         window.addEventListener('resize', () => {
           if (window.innerWidth >= 768 && sidebar.dataset.open === 'true') {
-            setOpen(false);
+            setOpen(false, false);
+          }
+        });
+
+        window.addEventListener('pageshow', () => {
+          if (sidebar.dataset.open === 'true') {
+            setOpen(false, false);
           }
         });
       }

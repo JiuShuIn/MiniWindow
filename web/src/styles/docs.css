@@ -82,6 +82,54 @@
 }
 
 @layer components {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* Prevent double-tap auto-zoom on mobile browsers while preserving pinch-zoom & scrolling */
+  html,
+  body,
+  a,
+  button,
+  summary,
+  input,
+  select,
+  textarea,
+  label,
+  [role='button'],
+  [role='tab'],
+  [role='menuitem'],
+  sl-sidebar-pane.sidebar-pane,
+  .sidebar-content,
+  mobile-starlight-toc nav,
+  mobile-starlight-toc summary,
+  mobile-starlight-toc .dropdown,
+  site-search dialog,
+  site-search .dialog-frame,
+  site-search .search-container,
+  .sl-markdown-content table,
+  .sl-markdown-content pre,
+  .expressive-code pre,
+  .mw-doc-details {
+    touch-action: manipulation;
+  }
+
+  sl-sidebar-pane.sidebar-pane,
+  .sidebar-content,
+  mobile-starlight-toc .dropdown,
+  site-search dialog,
+  site-search .dialog-frame,
+  site-search .search-container {
+    overscroll-behavior: contain;
+  }
+
+  .sl-markdown-content table,
+  .sl-markdown-content pre,
+  .expressive-code pre {
+    overscroll-behavior-x: contain;
+  }
+
   header.header {
     background-color: transparent;
     border-bottom: 1px solid var(--sl-color-hairline);

@@ -199,7 +199,9 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
     const listEl = root.querySelector<HTMLElement>('[data-history-list]');
     const statusEl = root.querySelector<HTMLElement>('[data-history-status]');
 
+    let pageUnloading = false;
     const showFallback = () => {
+      if (pageUnloading) return;
       if (statusEl && fallbackHint) {
         statusEl.textContent = fallbackHint;
         statusEl.hidden = false;
@@ -209,6 +211,14 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
     if (apiUrl && listEl) {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 5000);
+      window.addEventListener(
+        'pagehide',
+        () => {
+          pageUnloading = true;
+          controller.abort();
+        },
+        { once: true }
+      );
 
       fetch(apiUrl, {
         headers: { Accept: 'application/vnd.github+json' },
@@ -220,6 +230,7 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
             showFallback();
             return;
           }
+          if (statusEl) statusEl.hidden = true;
           const published = data.filter((r) => r && typeof r === 'object' && !r.draft);
           if (published.length === 0) return;
 

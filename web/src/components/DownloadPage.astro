@@ -249,7 +249,9 @@ const sourceBtnText = latest.sourceSizeLabel
     const releaseUrlBtn = root.querySelector<HTMLAnchorElement>('[data-dl-release-url]');
     const changelogEl = root.querySelector<HTMLElement>('[data-dl-changelog]');
 
+    let pageUnloading = false;
     const showFallback = () => {
+      if (pageUnloading) return;
       if (statusEl && fallbackHint) {
         statusEl.textContent = fallbackHint;
         statusEl.hidden = false;
@@ -259,6 +261,14 @@ const sourceBtnText = latest.sourceSizeLabel
     if (apiUrl) {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 4500);
+      window.addEventListener(
+        'pagehide',
+        () => {
+          pageUnloading = true;
+          controller.abort();
+        },
+        { once: true }
+      );
 
       fetch(apiUrl, {
         headers: { Accept: 'application/vnd.github+json' },
@@ -270,6 +280,8 @@ const sourceBtnText = latest.sourceSizeLabel
             showFallback();
             return;
           }
+
+          if (statusEl) statusEl.hidden = true;
 
           const tag = typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
           const releaseUrl = isSafeGithubUrl(data.html_url) ? data.html_url : '';
@@ -299,6 +311,8 @@ const sourceBtnText = latest.sourceSizeLabel
             if (span) span.textContent = tag ? `${apkLabel} ${tag}` : apkLabel;
           } else if (releaseUrl && apkBtn) {
             apkBtn.href = releaseUrl;
+            const span = apkBtn.querySelector('span');
+            if (span) span.textContent = tag ? `${apkLabel} ${tag}` : apkLabel;
           }
 
           if (sourceZip && isSafeGithubUrl(sourceZip.browser_download_url) && sourceBtn) {
@@ -311,6 +325,10 @@ const sourceBtnText = latest.sourceSizeLabel
               const sizeStr = typeof sourceZip.size === 'number' ? formatBytes(sourceZip.size) : '';
               span.textContent = sizeStr ? `${sourceLabel} (${sizeStr})` : sourceLabel;
             }
+          } else if (sourceBtn) {
+            sourceBtn.hidden = true;
+            sourceBtn.classList.add('hidden');
+            sourceBtn.classList.remove('inline-flex');
           }
 
           if (changelogEl) {
