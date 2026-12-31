@@ -2,8 +2,6 @@
     <color name="color_surface">#FCFCFF</color>
     <color name="color_text">#171C26</color>
     <color name="color_primary">#285BC0</color>
-    <color name="shortcut_plate">#E4EDFF</color>
     <color name="picker_border">#151D3458</color>
-    <color name="sidebar_handle">#A38792A6</color>
     <bool name="light_bars">true</bool>
 </resources>

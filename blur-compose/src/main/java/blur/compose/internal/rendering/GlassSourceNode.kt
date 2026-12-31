@@ -5,7 +5,7 @@
 package blur.compose.internal.rendering
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -14,7 +14,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.modifier.ModifierLocalModifierNode
@@ -30,8 +29,12 @@ import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.takeOrElse
 import androidx.compose.ui.unit.toSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 
 @RequiresOptIn(message = "Experimental Glass API", level = RequiresOptIn.Level.WARNING)
+@Retention(AnnotationRetention.BINARY)
 internal annotation class ExperimentalGlassApi
 
 /**
@@ -57,7 +60,7 @@ internal class GlassSourceNode(
 
   internal val area = GlassArea()
 
-  var zIndex: Float by mutableStateOf(zIndex)
+  var zIndex: Float by mutableFloatStateOf(zIndex)
 
   var state: GlassState = state
     set(value) {
@@ -131,6 +134,7 @@ internal class GlassSourceNode(
   }
 
   private fun onPositioned(coordinates: LayoutCoordinates, source: String) {
+    area.coordinates = coordinates
     area.positionOnScreen = coordinates.positionForGlass()
     area.size = coordinates.size.toSize()
 
@@ -189,6 +193,7 @@ internal class GlassSourceNode(
   }
 
   private fun GlassArea.reset() {
+    coordinates = null
     positionOnScreen = Offset.Unspecified
     size = Size.Unspecified
     contentDrawing = false
@@ -228,4 +233,19 @@ private fun Color.boostAlphaForBlurRadius(blurRadius: Dp): Color {
   // We treat a blur radius of 72.dp as near 'opaque', and linearly boost using that
   val factor = 1 + (blurRadius.value / 72)
   return copy(alpha = (alpha * factor).coerceAtMost(1f))
+}
+
+@OptIn(ExperimentalGlassApi::class)
+internal fun GlassSourceNode.clearGlassAreaLayerOnStop() {
+  val lifecycleOwner = currentValueOf(LocalLifecycleOwner)
+  coroutineScope.launch {
+    lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
+      if (state <= Lifecycle.State.CREATED) {
+        // When the UI host is stopped, release the GraphicsLayer. Android seems to have a issue
+        // tracking layers re-paints after an Activity stop + start. Clearing the layer once
+        // we're no longer visible fixes it 🤷: https://github.com/chrisbanes/haze/issues/497
+        area.releaseLayer()
+      }
+    }
+  }
 }

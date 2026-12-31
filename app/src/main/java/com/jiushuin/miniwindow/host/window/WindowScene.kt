@@ -8,17 +8,13 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Outline
-import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
-import android.os.Looper
-import android.os.SystemClock
-import android.view.Choreographer
 import android.view.Display
 import android.view.GestureDetector
 import android.view.Gravity
@@ -26,9 +22,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
-import android.view.VelocityTracker
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
@@ -36,22 +30,34 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
-import com.jiushuin.miniwindow.host.hook.HostLog
+import com.jiushuin.miniwindow.core.FullscreenGeometry
+import com.jiushuin.miniwindow.core.WindowFrameRole
+import com.jiushuin.miniwindow.core.WindowGeometry
 import com.jiushuin.miniwindow.core.WindowOptions
-import com.jiushuin.miniwindow.host.runtime.AndroidHost
-import com.jiushuin.miniwindow.host.runtime.AndroidTasks
+import com.jiushuin.miniwindow.core.targetFps
+import com.jiushuin.miniwindow.host.hook.HostLog
+import com.jiushuin.miniwindow.host.hook.TaskMigrationHook
+import com.jiushuin.miniwindow.host.runtime.AndroidHostServices
+import com.jiushuin.miniwindow.host.runtime.DisplayChangeObserver
+import com.jiushuin.miniwindow.host.runtime.FrameRateController
 import com.jiushuin.miniwindow.host.runtime.FullscreenTransition
+import com.jiushuin.miniwindow.host.runtime.HiddenDockController
+import com.jiushuin.miniwindow.host.runtime.HostStrings
+import com.jiushuin.miniwindow.host.runtime.WindowLaunchController
 import com.jiushuin.miniwindow.host.runtime.OverlayLayout
-import com.jiushuin.miniwindow.core.ExpansionPath
-import com.jiushuin.miniwindow.host.runtime.DisplaySession
-import com.jiushuin.miniwindow.host.runtime.WindowTexture
-import com.jiushuin.miniwindow.host.runtime.HiddenDock
-import com.jiushuin.miniwindow.host.runtime.ScreenMonitor
+import com.jiushuin.miniwindow.host.runtime.SwipeWindowTransition
+import com.jiushuin.miniwindow.host.runtime.SystemTaskController
+import com.jiushuin.miniwindow.host.runtime.VirtualDisplaySession
+import com.jiushuin.miniwindow.host.runtime.WindowCard
+import com.jiushuin.miniwindow.host.runtime.WindowRotationTransition
 import com.jiushuin.miniwindow.host.runtime.WindowRuntime
+import com.jiushuin.miniwindow.host.runtime.WindowSurfaceTexture
 import com.jiushuin.miniwindow.host.runtime.active
+import com.jiushuin.miniwindow.host.runtime.hostTrace
 import com.jiushuin.miniwindow.host.runtime.normal
+import com.jiushuin.miniwindow.host.runtime.windowExpandCurve
+import com.jiushuin.miniwindow.platform.systemDimenPx
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -60,11 +66,8 @@ import kotlin.math.roundToInt
  * Full-immersive floating freeform window running in system_server:
  *  - Full-bleed TextureView (no opaque top/bottom bars; top/bottom decor = 0)
  *  - Centered translucent top "..." pill overlaid on app content (tap -> menu, double-tap/fling -> mini, drag -> move)
- *  - Dual bottom corner curved arc handles (left & right; no bottom center bar) supporting:
- *      * Pure vertical pull UP -> keep-alive background close
- *      * Pure vertical pull DOWN -> SurfaceControl fullscreen expand
- *      * Diagonal / horizontal drag -> stepless aspect-locked resize anchoring opposite top corner
- *        with over-pull past max/min limits triggering fullscreen / close
+ *  - Top handle drag to expand, minimize or send the app to the background
+ *  - Bottom corners resize around the opposite top corner, with over-pull to fullscreen or mini
  *  - Reliable mini hanging window (single WM resize + GPU scale) & edge-hidden capsule (INVISIBLE + FLAG_NOT_TOUCHABLE)
  */
 @SuppressLint("ClickableViewAccessibility")
@@ -91,51 +94,34 @@ internal class WindowScene(
 
     companion object {
         private const val TAG = "WindowScene"
-        private const val WIDTH_HEIGHT_RATIO = 20f / 35f
 
         private const val VIRTUAL_DISPLAY_ROTATION_PORTRAIT = 1
         private const val VIRTUAL_DISPLAY_ROTATION_LANDSCAPE = 0
 
-
-        private const val FLING_MINI_VELOCITY = 2000f
-        private const val FLING_VERTICAL_VELOCITY = 1800f
-        private const val MINI_EDGE_VELOCITY = 3000f
-        private const val EDGE_HIDE_FLING_VELOCITY = 1400f
         private const val MINI_TASK_MOVE_DELAY_MS = 120L
         private val EXPAND_INTERPOLATOR = PathInterpolator(0.2f, 0f, 0f, 1f)
-
-        private const val ZONE_MINI = -1
-        private const val ZONE_NONE = 0
-        private const val ZONE_FULLSCREEN = 1
-
-        private const val TOP_ZONE_NONE = 0
-        private const val TOP_ZONE_MINI = 1
-        private const val TOP_ZONE_FULLSCREEN = 2
-        private const val TOP_ZONE_CLOSE = 3
-
     }
 
     private val context: Context = baseContext
     private val density: Float = context.resources.displayMetrics.density
-    private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val mainHandler = com.jiushuin.miniwindow.host.runtime.mainHandler
 
     // Programmatic immersive views
     private lateinit var rootView: FrameLayout
-    private lateinit var cardContainer: FrameLayout
+    private var rootRegistered = false
+    private lateinit var cardContainer: WindowCard
     private lateinit var textureView: TextureView
     private lateinit var snapshotBridgeView: SnapshotBridgeView
-    private lateinit var topPill: ImmersiveTopPillView
-    private lateinit var leftCornerHandle: CornerArcHandleView
-    private lateinit var rightCornerHandle: CornerArcHandleView
-    private lateinit var actionHintPill: ActionHintPillView
-    private lateinit var borderView: HairlineBorderView
-    private lateinit var popupMenu: TopActionMenuView
-    private var miniMorphAnimator: ValueAnimator? = null
+    // Used only by the swipe preview until the incoming texture takes over.
+    private var centeredPreview = false
+    private var turningSwipeHome: Rect? = null
+    private var enterWideOnFrame = false
+    private var openingAnimator: AnimatorSet? = null
+    private var revealingMini = false
+    private lateinit var controls: WindowControls
+    private var miniTransition: MiniTransition? = null
     private var elasticSnapAnim: ValueAnimator? = null
-    private var topPreviewSizeAnim: ValueAnimator? = null
-    private var topExpandEntryAnim: ValueAnimator? = null
-    private var bottomCloseEntryAnim: ValueAnimator? = null
+    private var dragFeedback: DragFeedbackMotion? = null
     private var stageSettleAnim: ValueAnimator? = null
     private var closeAnimator: Animator? = null
     private var pendingHiddenCapsuleRunnable: Runnable? = null
@@ -149,35 +135,10 @@ internal class WindowScene(
     private var stageVisTop = 0f
     private var stageVisW = 0f
     private var stageVisH = 0f
-    private var expandHeldBaseW = 0
-    private var activeMiniSpringSettled = true
-    private var activeMiniMorphSettled = true
 
-    private val session = DisplaySession()
-    private var fixedSurfaceTexture: WindowTexture? = null
+    private val session = VirtualDisplaySession()
+    private var fixedSurfaceTexture: WindowSurfaceTexture? = null
     private var windowLayoutParams = WindowManager.LayoutParams()
-
-    private val choreographer: Choreographer = Choreographer.getInstance()
-    private var pendingLayoutUpdate = false
-    private var pendingLpW = 0
-    private var pendingLpH = 0
-    private var pendingLpX = 0
-    private var pendingLpY = 0
-    private val layoutFrameCallback = Choreographer.FrameCallback {
-        pendingLayoutUpdate = false
-        if (isDestroyed || !::rootView.isInitialized || !rootView.isAttachedToWindow) return@FrameCallback
-        if (windowLayoutParams.width != pendingLpW ||
-            windowLayoutParams.height != pendingLpH ||
-            windowLayoutParams.x != pendingLpX ||
-            windowLayoutParams.y != pendingLpY
-        ) {
-            windowLayoutParams.width = pendingLpW
-            windowLayoutParams.height = pendingLpH
-            windowLayoutParams.x = pendingLpX
-            windowLayoutParams.y = pendingLpY
-            safeUpdateLayout(rootView, windowLayoutParams)
-        }
-    }
 
     @Volatile
     var displayId: Int = -1
@@ -194,7 +155,7 @@ internal class WindowScene(
     var isExpandingToFullscreen = false
         internal set
     @Volatile
-    var isFloating = false
+    var isMiniWindow = false
         private set
     @Volatile
     var isHidden = false
@@ -202,56 +163,87 @@ internal class WindowScene(
     @Volatile
     var isPreparedForHandoff = startHiddenForHandoff
         private set
-    @Volatile
-    var isRevealedForHandoff = false
-        private set
 
     private var isAnimating = false
     private var isFocusedWindow = true
-    private var isMenuOpen = false
 
-    private var updateFrameCount = 0
-    private var taskArrivedAtMs: Long = 0L
-    private var postArrivalFrameCount: Int = 0
-    private var postArrivalFallbackRunnable: Runnable? = null
-    private var initFinish = false
-    private val initTimeoutRunnable = Runnable {
-        finishInitialReveal()
-    }
+    private lateinit var firstFrame: SwipeWindowTransition
+    val hasLiveContent get() = ::firstFrame.isInitialized && firstFrame.live
 
     fun markTaskArrivedOnDisplay() {
-        val action = {
-            if (!isDestroyed && taskArrivedAtMs == 0L) {
-                taskArrivedAtMs = SystemClock.uptimeMillis()
-                postArrivalFallbackRunnable?.let(mainHandler::removeCallbacks)
-                postArrivalFallbackRunnable = Runnable {
-                    postArrivalFallbackRunnable = null
-                    if (!initFinish && !isDestroyed && postArrivalFrameCount >= 1) {
-                        finishInitialReveal()
-                    }
-                }.also {
-                    mainHandler.postDelayed(it, 100L)
-                }
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
+        if (!active || !::firstFrame.isInitialized) return
+        pendingTaskMoveRetryRunnable?.let(mainHandler::removeCallbacks)
+        pendingTaskMoveRetryRunnable = null
+        firstFrame.taskArrived()
     }
 
-    private fun finishInitialReveal() {
-        if (initFinish || isDestroyed || !::textureView.isInitialized) return
-        initFinish = true
-        textureView.removeCallbacks(initTimeoutRunnable)
-        postArrivalFallbackRunnable?.let(mainHandler::removeCallbacks)
-        postArrivalFallbackRunnable = null
-        textureView.alpha = 1f
-        textureView.postOnAnimation {
-            if (!isDestroyed) fadeOutSnapshotBridge(80L)
+    private fun showLiveContent(fadeMs: Long) {
+        WindowLaunchController.cancelPreview(this)
+        if (!active || isExpandingToFullscreen) return
+        if (startHiddenForHandoff) {
+            turningSwipeHome?.let { home ->
+                val target = swipeBounds(home)
+                positionAfterTurn(target.centerX(), target.centerY())
+                layoutSwipePreview(null)
+            }
+            windowLayoutParams.flags = windowLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            applyDimPolicy(updateNow = false)
+            updateChromeStyle()
+            safeUpdateLayout(rootView, windowLayoutParams)
+            if (!isMiniWindow && !isHidden) controls.revealHandles()
+        }
+        if (landscapeSwipe && fadeMs == 0L) {
+            snapshotBridgeView.settleLandscape(previewStatusTop, displayHeight, releaseOnEnd = true)
+        } else fadeOutSnapshotBridge(fadeMs)
+        if (enterWideOnFrame) {
+            cardContainer.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(230L).setInterpolator(windowExpandCurve)
+                .withEndAction {
+                    enterWideOnFrame = false
+                    isAnimating = false
+                    resumeLayout()
+                }.start()
+        }
+        updatePresentation()
+        resumeLayout()
+        WindowLaunchController.presented(this)
+    }
+
+    fun frameRole(): WindowFrameRole = when {
+        !active || isExpandingToFullscreen || isPreparedForHandoff -> WindowFrameRole.BYPASS
+        isHidden -> WindowFrameRole.HIDDEN
+        isMiniWindow && miniTransition != null -> WindowFrameRole.BYPASS
+        isMiniWindow -> WindowFrameRole.MINI
+        isFocusedWindow -> WindowFrameRole.FOCUSED
+        else -> WindowFrameRole.UNFOCUSED
+    }
+
+    /** Visible windows keep their native buffer size while applying role-based frame pacing. */
+    fun updatePresentation() {
+        if (!active || !::firstFrame.isInitialized || !firstFrame.live) return
+        val paused = DisplayChangeObserver.screenOff || rootView.visibility != View.VISIBLE
+        val role = frameRole()
+        val mini = role == WindowFrameRole.MINI
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            // Keep a small, passively updating texture out of primary display rate selection.
+            val rate = if (mini) View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
+                else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            if (textureView.requestedFrameRate.toBits() != rate.toBits()) textureView.requestedFrameRate = rate
+        }
+        fixedSurfaceTexture?.apply {
+            setPresentationPaused(paused)
+            setTargetFrameRate(if (paused) 0 else config.targetFps(role), mini = mini && !paused)
         }
     }
 
     // Orientation & dimensions
     private var screenRotation: Int =
-        AndroidHost.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+    private var lastLandscapeRotation = screenRotation
+    private val landscapeSwipe = startHiddenForHandoff && initialLandscape == true
+    // Only the full-size preview can contain a status strip. The compact
+    // task has no status bar, including its first layout during handoff.
+    private var previewStatusTop = 0
     private var virtualDisplayRotation: Int = when (initialLandscape) {
         true -> VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
         false -> VIRTUAL_DISPLAY_ROTATION_PORTRAIT
@@ -262,34 +254,29 @@ internal class WindowScene(
         }
     }
 
-    private var cachedRealScreenWidth = 0
-    private var cachedRealScreenHeight = 0
+    private var cachedViewport: WindowGeometry.Viewport? = null
+    private val viewport get() = cachedViewport ?: refreshDisplayMetricsCache()
+    private val realScreenWidth get() = viewport.width
+    private val realScreenHeight get() = viewport.height
 
-    private val realScreenWidth: Int
-        get() {
-            if (cachedRealScreenWidth <= 0) refreshDisplayMetricsCache()
-            return cachedRealScreenWidth
-        }
-    private val realScreenHeight: Int
-        get() {
-            if (cachedRealScreenHeight <= 0) refreshDisplayMetricsCache()
-            return cachedRealScreenHeight
-        }
-
-    private fun refreshDisplayMetricsCache() {
+    private fun refreshDisplayMetricsCache(): WindowGeometry.Viewport {
         val b = resolveRealDisplayBounds()
         val isPortrait = screenIsPortrait()
-        cachedRealScreenWidth = if (isPortrait) min(b.width(), b.height()) else max(b.width(), b.height())
-        cachedRealScreenHeight = if (isPortrait) max(b.width(), b.height()) else min(b.width(), b.height())
+        val width = if (isPortrait) min(b.width(), b.height()) else max(b.width(), b.height())
+        val height = if (isPortrait) max(b.width(), b.height()) else min(b.width(), b.height())
+        val current = WindowGeometry.Viewport(width, height, density, statusBarHeightPx, navBarHeightPx, topPillHeightPx)
+        cachedViewport = current.takeIf { width > 0 && height > 0 }
+        cornerFraction = WindowGeometry.cornerFraction(width, height, density)
+        return current
     }
 
     private fun resolveRealDisplayBounds(): Rect {
-        val bounds = runCatching { AndroidHost.windowManager.maximumWindowMetrics.bounds }.getOrNull()
+        val bounds = runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.bounds }.getOrNull()
         if (bounds != null && !bounds.isEmpty) return bounds
         val size = android.graphics.Point()
         val displayOk = runCatching {
             @Suppress("DEPRECATION")
-            AndroidHost.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
+            AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
             size.x > 0 && size.y > 0
         }.getOrDefault(false)
         if (displayOk) {
@@ -300,10 +287,8 @@ internal class WindowScene(
     }
 
     private val topPillHeightPx: Int = (28f * density).roundToInt()
-    private val topPillMaxWidthPx: Int = (112f * density).roundToInt()
-    private val cornerHandleSizePx: Int = (48f * density).roundToInt()
-    private val statusBarHeightPx: Int = resolveSystemDimen("status_bar_height", 32f)
-    private val navBarHeightPx: Int = resolveSystemDimen("navigation_bar_height", 24f)
+    private val statusBarHeightPx: Int = context.systemDimenPx("status_bar_height", 32f)
+    private val navBarHeightPx: Int = context.systemDimenPx("navigation_bar_height", 24f)
     private val miniScreenPaddingX: Int = (14f * density).roundToInt()
     private val miniScreenPaddingY: Int = (96f * density).roundToInt()
 
@@ -319,28 +304,51 @@ internal class WindowScene(
     private var savedNormalW = 0
     private var savedNormalH = 0
 
-    private var hangUpViewWidth = 0
-    private var hangUpViewHeight = 0
-    private val hangUpPosition = booleanArrayOf(false, true) // [isLeft, isTop]
-    private var lastMiniLocation = intArrayOf(-1, -1)
+    private var miniWidth = 0
+    private var miniHeight = 0
+    private class MiniDockPosition(var onLeft: Boolean = false, var atTop: Boolean = true)
+    private val miniDockPosition = MiniDockPosition()
+    private var miniPosition = intArrayOf(-1, -1)
 
-    private var cornerRadiusPx: Float = WindowChromeTheme.CORNER_RADIUS_PORTRAIT_DP * density
-    private var outlineRadiusPx: Float = WindowChromeTheme.CORNER_RADIUS_PORTRAIT_DP * density
+    private var cornerFraction = 0f
+    private var outlineRadiusPx = 0f
+
+    private fun radius(w: Int, h: Int) =
+        WindowGeometry.radius(w.toFloat(), h.toFloat(), cornerFraction)
 
     private val touchMatrix = Matrix()
     private var springAnim: SpringAnimator? = null
 
     fun screenTurned(rotation: Int) {
         if (screenRotation == rotation || isDestroyed) return
+        val portrait = screenIsPortrait()
+        if (!portrait) lastLandscapeRotation = screenRotation
         screenRotation = rotation
-        if (isExpandingToFullscreen) cancelExpandForOrientationChange() else onScreenOrientationChanged()
+        if (portrait == screenIsPortrait()) return
+        if (!isExpandingToFullscreen) onScreenOrientationChanged()
+        else if (screenIsPortrait() || expansion?.awaitingLandscape != true) {
+            session.cancelCapture()
+            expansion?.complete()
+        }
     }
 
     fun start() {
         runCatching {
-            ScreenMonitor.watch(this)
-            initConfig()
-            buildViews()
+            DisplayChangeObserver.watch(this)
+            hostTrace("MiniWindow.buildViews") {
+                initConfig()
+                buildViews()
+            }
+            firstFrame = SwipeWindowTransition(
+                cardContainer, textureView, startHiddenForHandoff,
+                waitingForTask = { WindowRuntime.hasPendingMove(taskId) },
+                onReady = ::showLiveContent,
+                recoverTask = { WindowRuntime.recoverTask(this) },
+                onEmpty = { if (active && !isExpandingToFullscreen) realDestroy() },
+                wideTargetDrawn = if (landscapeSwipe) {
+                    { SystemTaskController.taskDrawnOnDisplay(taskId, displayId, expectWide = true) }
+                } else null,
+            )
             if (directToMini) initWindowAsMini() else initWindowNormal()
         }.onFailure {
             HostLog.e("MiniWindow could not attach its root", it)
@@ -348,21 +356,8 @@ internal class WindowScene(
         }
     }
 
-    private fun resolveSystemDimen(name: String, fallbackDp: Float): Int {
-        val id = context.resources.getIdentifier(name, "dimen", "android")
-        return if (id > 0) context.resources.getDimensionPixelSize(id) else (fallbackDp * density).roundToInt()
-    }
-
     private fun screenIsPortrait(): Boolean =
         screenRotation == Surface.ROTATION_0 || screenRotation == Surface.ROTATION_180
-
-    private fun computeEffectiveCornerRadius(): Float {
-        return if (isFloating || isHidden || virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE) {
-            WindowChromeTheme.CORNER_RADIUS_COMPACT_DP * density
-        } else {
-            WindowChromeTheme.CORNER_RADIUS_PORTRAIT_DP * density
-        }
-    }
 
     private fun contentAspectRatio(): Float =
         displayWidth.toFloat() / displayHeight.toFloat().coerceAtLeast(1f)
@@ -371,7 +366,7 @@ internal class WindowScene(
         refreshDisplayMetricsCache()
         displayDpi = if (config.dpi > 100) config.dpi else context.resources.displayMetrics.densityDpi
         val shortSide = min(realScreenWidth, realScreenHeight)
-        val longSide = (shortSide / WIDTH_HEIGHT_RATIO).roundToInt()
+        val longSide = (shortSide / WindowGeometry.PORTRAIT_ASPECT).roundToInt()
         if (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE) {
             displayWidth = longSide
             displayHeight = shortSide
@@ -388,84 +383,20 @@ internal class WindowScene(
         val ratio = contentAspectRatio()
         val base = if (screenIsPortrait()) realScreenHeight else realScreenWidth
         if (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE) {
-            hangUpViewWidth = (base * factor).roundToInt().coerceAtLeast((140f * density).roundToInt())
-            hangUpViewHeight = (hangUpViewWidth / ratio).roundToInt().coerceAtLeast((88f * density).roundToInt())
+            miniWidth = (base * factor).roundToInt().coerceAtLeast((140f * density).roundToInt())
+            miniHeight = (miniWidth / ratio).roundToInt().coerceAtLeast((88f * density).roundToInt())
         } else {
-            hangUpViewHeight = (base * factor).roundToInt().coerceAtLeast((156f * density).roundToInt())
-            hangUpViewWidth = (hangUpViewHeight * ratio).roundToInt().coerceAtLeast((92f * density).roundToInt())
+            miniHeight = (base * factor).roundToInt().coerceAtLeast((156f * density).roundToInt())
+            miniWidth = (miniHeight * ratio).roundToInt().coerceAtLeast((92f * density).roundToInt())
         }
     }
-
-    private fun minNormalWidth(): Int = max((160f * density).roundToInt(), (realScreenWidth * 0.36f).roundToInt())
-    private fun maxNormalWidth(): Int = (realScreenWidth * 0.94f).roundToInt()
-    private fun maxNormalHeight(): Int = (realScreenHeight * 0.84f).roundToInt()
 
     private fun computeInitialNormalSize() {
-        val ratio = contentAspectRatio()
-        val isLandApp = virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
-
-        var w = if (!isLandApp && screenIsPortrait() && WindowRuntime.preferredPortraitWidthPx > 0) {
-            WindowRuntime.preferredPortraitWidthPx
-        } else if (isLandApp) {
-            val pct = if (screenIsPortrait()) {
-                config.landscapeScale.coerceIn(0.40f, 0.95f)
-            } else {
-                (config.landscapeScale * 0.72f).coerceIn(0.40f, 0.85f)
-            }
-            (realScreenWidth * pct).roundToInt()
-        } else {
-            val pct = if (screenIsPortrait()) {
-                config.portraitScale.coerceIn(0.40f, 0.90f)
-            } else {
-                (config.landscapeScale * 0.72f).coerceIn(0.40f, 0.85f)
-            }
-            (realScreenWidth * pct).roundToInt()
-        }
-
-        w = w.coerceIn(minNormalWidth(), maxNormalWidth())
-        var h = (w / ratio).roundToInt()
-        if (h > maxNormalHeight()) {
-            h = maxNormalHeight()
-            w = (h * ratio).roundToInt().coerceIn(minNormalWidth(), maxNormalWidth())
-        }
-        normalWidth = w
-        normalHeight = h
-    }
-
-    private fun clampNormalLp(targetLpX: Int, targetLpY: Int, w: Int, h: Int): IntArray {
-        val halfScreenW = realScreenWidth / 2f
-        val halfScreenH = realScreenHeight / 2f
-        val left = halfScreenW + targetLpX - w / 2f
-        val top = halfScreenH + targetLpY - h / 2f
-
-        val minLeft = -(w * 0.6f)
-        val maxLeft = realScreenWidth - (w * 0.4f)
-        val minTop = statusBarHeightPx.toFloat()
-        val maxTop = (realScreenHeight - navBarHeightPx - topPillHeightPx - 36f * density).coerceAtLeast(minTop)
-
-        val clampedLeft = left.coerceIn(minLeft, maxLeft)
-        val clampedTop = top.coerceIn(minTop, maxTop)
-        return intArrayOf(
-            (clampedLeft + w / 2f - halfScreenW).roundToInt(),
-            (clampedTop + h / 2f - halfScreenH).roundToInt()
-        )
-    }
-
-    private fun clampInitialAnchorLp(ax: Int, ay: Int, w: Int, h: Int): IntArray {
-        val sideSafe = 8f * density
-        val topSafe = statusBarHeightPx + 8f * density
-        val bottomSafe = realScreenHeight - navBarHeightPx - 8f * density
-        val minLeft = sideSafe
-        val maxLeft = (realScreenWidth - w - sideSafe).coerceAtLeast(minLeft)
-        val minTop = topSafe
-        val maxTop = (bottomSafe - h).coerceAtLeast(minTop)
-
-        val left = (ax - w / 2f).coerceIn(minLeft, maxLeft)
-        val top = (ay - h / 2f).coerceIn(minTop, maxTop)
-        return intArrayOf(
-            (left + w / 2f - realScreenWidth / 2f).roundToInt(),
-            (top + h / 2f - realScreenHeight / 2f).roundToInt()
-        )
+        val wide = virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
+        val preferred = if (!wide && screenIsPortrait()) WindowRuntime.preferredPortraitWidthPx else 0
+        val size = WindowGeometry.initialSize(realScreenWidth, realScreenHeight, density, wide, config, preferred)
+        normalWidth = size.width
+        normalHeight = size.height
     }
 
     private fun computeCascadeLp(w: Int, h: Int): IntArray {
@@ -474,30 +405,26 @@ internal class WindowScene(
         val idx = cascadeIndex.coerceAtLeast(0) % 4
         val ax = (realScreenWidth / 2f + xOffsets[idx] * 22f * density).roundToInt()
         val ay = (realScreenHeight * 0.46f + yOffsets[idx] * 26f * density).roundToInt()
-        return clampInitialAnchorLp(ax, ay, w, h)
-    }
-
-    private fun computeTopPillWidth(winW: Int): Int =
-        min(topPillMaxWidthPx, (winW * 0.42f).roundToInt()).coerceAtLeast((56f * density).roundToInt())
-
-    private fun updateTopPillWidth(winW: Int) {
-        if (!::topPill.isInitialized) return
-        val targetW = computeTopPillWidth(winW)
-        val lp = topPill.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (lp.width != targetW) {
-            lp.width = targetW
-            topPill.layoutParams = lp
-        }
+        return viewport.clampLaunchAnchor(ax, ay, w, h)
     }
 
     private fun buildViews() {
-        rootView = FrameLayout(context).apply {
-            setBackgroundColor(Color.TRANSPARENT)
+        rootView = object : FrameLayout(context) {
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                super.onLayout(changed, left, top, right, bottom)
+                turningSwipeHome?.let { alignSwipePreview(it, width, height) }
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                super.onConfigurationChanged(newConfig)
+                if (isAttachedToWindow && active) {
+                    DisplayChangeObserver.windowConfigured(newConfig.orientation, display?.rotation)
+                }
+            }
         }
 
-        cornerRadiusPx = computeEffectiveCornerRadius()
-        outlineRadiusPx = cornerRadiusPx
-        cardContainer = FrameLayout(context).apply {
+        outlineRadiusPx = radius(normalWidth, normalHeight)
+        cardContainer = WindowCard(context).apply {
             setBackgroundColor(WindowChromeTheme.CARD_BG)
             elevation = 0f
             outlineAmbientShadowColor = Color.TRANSPARENT
@@ -511,7 +438,7 @@ internal class WindowScene(
         }
 
         // 100% full-bleed TextureView (zero top/bottom opaque bar margins)
-        val fixedSt = WindowTexture(displayWidth, displayHeight)
+        val fixedSt = WindowSurfaceTexture(displayWidth, displayHeight)
         fixedSurfaceTexture = fixedSt
         textureView = TextureView(context).apply {
             alpha = 0f
@@ -520,6 +447,7 @@ internal class WindowScene(
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
                     v.removeOnAttachStateChangeListener(this)
+                    firstFrame.previewAttached(trackRotation = turningSwipeHome != null)
                     ensureVirtualDisplayAttached(fixedSt)
                 }
                 override fun onViewDetachedFromWindow(v: View) = Unit
@@ -528,45 +456,6 @@ internal class WindowScene(
         snapshotBridgeView = SnapshotBridgeView(context, contentAspectRatio()).apply {
             visibility = View.GONE
             alpha = 0f
-        }
-
-        topPill = ImmersiveTopPillView(context)
-        leftCornerHandle = CornerArcHandleView(context, isLeft = true).apply {
-            setCornerRadiusPx(cornerRadiusPx)
-        }
-        rightCornerHandle = CornerArcHandleView(context, isLeft = false).apply {
-            setCornerRadiusPx(cornerRadiusPx)
-        }
-        actionHintPill = ActionHintPillView(context).apply {
-            visibility = View.GONE
-        }
-        borderView = HairlineBorderView(context).apply {
-            setStyle(cornerRadiusPx, true)
-        }
-        popupMenu = TopActionMenuView(
-            context = context,
-            onMaximize = {
-                hidePopupMenu(immediate = true)
-                if (!isFloating && !isHidden && !isClosing && !isExpandingToFullscreen) {
-                    isExpandingToFullscreen = true
-                    isAnimating = true
-                    startSurfaceControlledExpand()
-                }
-            },
-            onMinimize = {
-                hidePopupMenu(immediate = true)
-                enterMiniMode()
-            },
-            onClose = {
-                hidePopupMenu(immediate = true)
-                animateAndCloseToBackground()
-            },
-            onRotate = {
-                hidePopupMenu(immediate = true)
-                toggleVirtualDisplayRotation()
-            }
-        ).apply {
-            visibility = View.GONE
         }
 
         cardContainer.addView(
@@ -583,57 +472,7 @@ internal class WindowScene(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        cardContainer.addView(
-            topPill,
-            FrameLayout.LayoutParams(
-                computeTopPillWidth(normalWidth),
-                topPillHeightPx,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            )
-        )
-        cardContainer.addView(
-            leftCornerHandle,
-            FrameLayout.LayoutParams(
-                cornerHandleSizePx,
-                cornerHandleSizePx,
-                Gravity.BOTTOM or Gravity.START
-            )
-        )
-        cardContainer.addView(
-            rightCornerHandle,
-            FrameLayout.LayoutParams(
-                cornerHandleSizePx,
-                cornerHandleSizePx,
-                Gravity.BOTTOM or Gravity.END
-            )
-        )
-        cardContainer.addView(
-            actionHintPill,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                bottomMargin = (14f * density).roundToInt()
-            }
-        )
-        cardContainer.addView(
-            popupMenu,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                topMargin = topPillHeightPx
-            }
-        )
-        cardContainer.addView(
-            borderView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
+        controls = WindowControls(cardContainer, topPillHeightPx, normalWidth, outlineRadiusPx, ::onWindowAction)
 
         rootView.addView(
             cardContainer,
@@ -656,56 +495,6 @@ internal class WindowScene(
     private fun physicalLeftGravity(): Int =
         if (rootView.layoutDirection == View.LAYOUT_DIRECTION_RTL) Gravity.END else Gravity.START
 
-    private fun resetChromeInverseScale() {
-        if (::topPill.isInitialized) {
-            topPill.scaleX = 1f
-            topPill.scaleY = 1f
-        }
-        if (::leftCornerHandle.isInitialized) {
-            leftCornerHandle.scaleX = 1f
-            leftCornerHandle.scaleY = 1f
-        }
-        if (::rightCornerHandle.isInitialized) {
-            rightCornerHandle.scaleX = 1f
-            rightCornerHandle.scaleY = 1f
-        }
-        if (::actionHintPill.isInitialized) {
-            actionHintPill.scaleX = 1f
-            actionHintPill.scaleY = 1f
-        }
-    }
-
-    private fun applyInverseChromeScale(sx: Float, sy: Float) {
-        val invX = (1f / sx.coerceAtLeast(0.1f)).coerceIn(0.4f, 3.0f)
-        val invY = (1f / sy.coerceAtLeast(0.1f)).coerceIn(0.4f, 3.0f)
-        if (::topPill.isInitialized && topPill.width > 0) {
-            topPill.pivotX = topPill.width / 2f
-            topPill.pivotY = 0f
-            topPill.scaleX = invX
-            topPill.scaleY = invY
-        }
-        if (::leftCornerHandle.isInitialized && leftCornerHandle.width > 0) {
-            leftCornerHandle.pivotX = 0f
-            leftCornerHandle.pivotY = leftCornerHandle.height.toFloat()
-            leftCornerHandle.scaleX = invX
-            leftCornerHandle.scaleY = invY
-        }
-        if (::rightCornerHandle.isInitialized && rightCornerHandle.width > 0) {
-            rightCornerHandle.pivotX = rightCornerHandle.width.toFloat()
-            rightCornerHandle.pivotY = rightCornerHandle.height.toFloat()
-            rightCornerHandle.scaleX = invX
-            rightCornerHandle.scaleY = invY
-        }
-        if (::actionHintPill.isInitialized && actionHintPill.width > 0 && actionHintPill.visibility == View.VISIBLE) {
-            val lp = actionHintPill.layoutParams as? FrameLayout.LayoutParams
-            val atTop = (lp?.gravity ?: 0) and Gravity.TOP == Gravity.TOP
-            actionHintPill.pivotX = actionHintPill.width / 2f
-            actionHintPill.pivotY = if (atTop) 0f else actionHintPill.height.toFloat()
-            actionHintPill.scaleX = invX
-            actionHintPill.scaleY = invY
-        }
-    }
-
     /**
      * Expands rootView ONCE to full screen so resize, drag, morph, and close animations
      * run purely on RenderThread via cardContainer translation/scale with zero relayoutWindow calls.
@@ -719,7 +508,6 @@ internal class WindowScene(
             }
             return
         }
-        cancelCoalescedLayout()
         refreshDisplayMetricsCache()
         val curW = windowLayoutParams.width.coerceAtLeast(1)
         val curH = windowLayoutParams.height.coerceAtLeast(1)
@@ -747,7 +535,7 @@ internal class WindowScene(
         )
         cardContainer.pivotX = 0f
         cardContainer.pivotY = 0f
-        applyStageTransform(visLeft, visTop, visW, visH, onScreenRadiusPx = cornerRadiusPx * curSx, cardAlpha = cardContainer.alpha)
+        applyStageTransform(visLeft, visTop, visW, visH, cardAlpha = cardContainer.alpha)
 
         windowLayoutParams.width = realScreenWidth
         windowLayoutParams.height = realScreenHeight
@@ -764,15 +552,16 @@ internal class WindowScene(
         visTop: Float,
         visW: Float,
         visH: Float,
-        onScreenRadiusPx: Float = cornerRadiusPx,
         cardAlpha: Float = cardContainer.alpha,
     ) {
         val baseW = stageBaseW.coerceAtLeast(1).toFloat()
         val baseH = stageBaseH.coerceAtLeast(1).toFloat()
         val safeW = visW.coerceAtLeast(1f)
         val safeH = visH.coerceAtLeast(1f)
-        val sx = (safeW / baseW).coerceIn(0.12f, 3.0f)
-        val sy = (safeH / baseH).coerceIn(0.12f, 3.0f)
+        // The geometry is already bounded. Clamping the transform separately makes
+        // a tiny docked window jump as it returns to its normal-size layout.
+        val sx = safeW / baseW
+        val sy = safeH / baseH
 
         stageVisLeft = visLeft
         stageVisTop = visTop
@@ -788,8 +577,8 @@ internal class WindowScene(
         if (cardContainer.alpha != cardAlpha) {
             cardContainer.alpha = cardAlpha
         }
-        applyInverseChromeScale(sx, sy)
-        setVisualCornerRadius(onScreenRadiusPx, sx)
+        controls.applyInverseScale(sx, sy)
+        setVisualCornerRadius(WindowGeometry.radius(safeW, safeH, cornerFraction), sx)
     }
 
     private fun exitInteractiveStage(
@@ -809,7 +598,7 @@ internal class WindowScene(
         stageVisW = 0f
         stageVisH = 0f
 
-        resetChromeInverseScale()
+        controls.resetInverseScale()
         cardContainer.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -831,21 +620,23 @@ internal class WindowScene(
         windowLayoutParams.height = safeH
         windowLayoutParams.x = finalLpX
         windowLayoutParams.y = finalLpY
-        updateTopPillWidth(safeW)
+        controls.updateTopPillWidth(safeW)
         updateChromeStyle()
         fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
         safeUpdateLayout(rootView, windowLayoutParams)
+        resumeLayout()
     }
 
     private fun initWindowNormal() {
         val pos = if (explicitBounds != null && !explicitBounds.isEmpty) {
-            val ew = (explicitBounds.width() / 2) * 2
-            val eh = (explicitBounds.height() / 2) * 2
+            val initial = swipeBounds(explicitBounds)
+            val ew = (initial.width() / 2) * 2
+            val eh = (initial.height() / 2) * 2
             normalWidth = ew.coerceAtLeast(2)
             normalHeight = eh.coerceAtLeast(2)
             intArrayOf(
-                (explicitBounds.centerX() - realScreenWidth / 2f).roundToInt(),
-                (explicitBounds.centerY() - realScreenHeight / 2f).roundToInt()
+                (initial.centerX() - realScreenWidth / 2f).roundToInt(),
+                (initial.centerY() - realScreenHeight / 2f).roundToInt()
             )
         } else if (anchorX >= 0 && anchorY >= 0) {
             val mappedAnchorX: Int
@@ -861,7 +652,7 @@ internal class WindowScene(
                 mappedAnchorX = anchorX
                 mappedAnchorY = anchorY
             }
-            clampInitialAnchorLp(mappedAnchorX, mappedAnchorY, normalWidth, normalHeight)
+            viewport.clampLaunchAnchor(mappedAnchorX, mappedAnchorY, normalWidth, normalHeight)
         } else {
             computeCascadeLp(normalWidth, normalHeight)
         }
@@ -873,6 +664,7 @@ internal class WindowScene(
         windowLayoutParams = buildBaseLayoutParams(normalWidth, normalHeight, pos[0], pos[1])
         if (startHiddenForHandoff) {
             isFocusedWindow = false
+            layoutSwipePreview(explicitBounds)
             // Keep windowLayoutParams.alpha = 1f so SurfaceFlinger pre-allocates & warms our GPU surface.
             // Reveal flips cardContainer.alpha 0f -> 1f with zero WMS relayout latency.
             windowLayoutParams.alpha = 1f
@@ -884,10 +676,8 @@ internal class WindowScene(
             cardContainer.scaleX = 1f
             cardContainer.scaleY = 1f
             textureView.alpha = 0f
-            topPill.alpha = 0f
-            leftCornerHandle.alpha = 0f
-            rightCornerHandle.alpha = 0f
-            AndroidHost.windowManager.addView(rootView, windowLayoutParams)
+            controls.setHandleAlpha(0f)
+            registerRoot()
             isAnimating = false
             return
         }
@@ -897,73 +687,78 @@ internal class WindowScene(
         attachNormalTouchHandlers()
 
         val fromGesture = anchorX >= 0 && anchorY >= 0
-        // Wrap the task snapshot off the UI thread while the first display frame arrives.
-        if (taskId > 0) {
-            AndroidTasks.captureSnapshotAsync(taskId, userId, ::attachPreparedSnapshot)
-        }
-
+        // Let a direct landscape launch draw at least one submitted task
+        // frame before scaling in. An empty display must not be visible.
+        enterWideOnFrame = !fromGesture && displayWidth > displayHeight
         if (fromGesture) {
             cardContainer.alpha = 1f
             cardContainer.scaleX = 1f
             cardContainer.scaleY = 1f
-            topPill.alpha = 0f
-            leftCornerHandle.alpha = 0f
-            rightCornerHandle.alpha = 0f
+            controls.setHandleAlpha(0f)
         } else {
-            cardContainer.alpha = 0f
+            cardContainer.alpha = if (enterWideOnFrame) .01f else 0f
             cardContainer.scaleX = 0.90f
             cardContainer.scaleY = 0.90f
         }
-        AndroidHost.windowManager.addView(rootView, windowLayoutParams)
+        registerRoot()
 
         isAnimating = !fromGesture
-        rootView.post {
-            if (isDestroyed || !rootView.isAttachedToWindow) {
-                isAnimating = false
-                return@post
+        if (enterWideOnFrame) return
+        if (fromGesture) {
+            rootView.post {
+                if (normal && rootView.isAttachedToWindow) controls.revealHandles()
             }
-            if (fromGesture) {
-                cardContainer.scaleX = 1f
-                cardContainer.scaleY = 1f
-                topPill.animate().cancel()
-                leftCornerHandle.animate().cancel()
-                rightCornerHandle.animate().cancel()
-                topPill.animate().setStartDelay(0L).alpha(1f).setDuration(130L).setInterpolator(DecelerateInterpolator()).start()
-                leftCornerHandle.animate().setStartDelay(0L).alpha(1f).setDuration(130L).setInterpolator(DecelerateInterpolator()).start()
-                rightCornerHandle.animate().setStartDelay(0L).alpha(1f).setDuration(130L).setInterpolator(DecelerateInterpolator()).start()
-                isAnimating = false
-            } else {
-                AnimatorSet().apply {
-                    playTogether(
-                        ObjectAnimator.ofFloat(cardContainer, View.ALPHA, 0f, 1f),
-                        ObjectAnimator.ofFloat(cardContainer, View.SCALE_X, 0.90f, 1f),
-                        ObjectAnimator.ofFloat(cardContainer, View.SCALE_Y, 0.90f, 1f)
-                    )
-                    duration = 200L
-                    interpolator = EXPAND_INTERPOLATOR
-                    addListener(object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) {
-                            isAnimating = false
-                        }
-                        override fun onAnimationCancel(animation: Animator) {
-                            isAnimating = false
-                        }
-                    })
-                    start()
-                }
-            }
+            return
         }
 
+        // A mode change can arrive between addView and the first traversal.
+        val motion = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(cardContainer, View.ALPHA, 0f, 1f),
+                ObjectAnimator.ofFloat(cardContainer, View.SCALE_X, 0.90f, 1f),
+                ObjectAnimator.ofFloat(cardContainer, View.SCALE_Y, 0.90f, 1f)
+            )
+            duration = 200L
+            interpolator = EXPAND_INTERPOLATOR
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (openingAnimator !== animation) return
+                    openingAnimator = null
+                    isAnimating = false
+                    resumeLayout()
+                }
+            })
+        }
+        openingAnimator = motion
+        rootView.post {
+            if (openingAnimator !== motion) return@post
+            if (normal && rootView.isAttachedToWindow) motion.start() else cancelOpening()
+        }
+    }
+
+    private fun cancelOpening(keepPendingWide: Boolean = false) {
+        val motion = openingAnimator
+        if (motion == null && (!enterWideOnFrame || keepPendingWide && !hasLiveContent)) return
+        openingAnimator = null
+        motion?.cancel()
+        if (enterWideOnFrame) {
+            enterWideOnFrame = false
+            cardContainer.animate().cancel()
+        }
+        isAnimating = false
+        cardContainer.alpha = 1f
+        cardContainer.scaleX = 1f
+        cardContainer.scaleY = 1f
     }
 
     private fun initWindowAsMini() {
-        screenRotation = AndroidHost.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: screenRotation
-        val preferLeft = hangUpPosition[0]
-        val preferredY = if (hangUpPosition[1]) miniTopY() else miniBottomY()
+        screenRotation = AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: screenRotation
+        val preferLeft = miniDockPosition.onLeft
+        val preferredY = if (miniDockPosition.atTop) miniTopY() else miniBottomY()
         isFocusedWindow = false
-        isFloating = true
+        isMiniWindow = true
         val location = resolveMiniSlot(preferLeft, preferredY)
-        lastMiniLocation = location.copyOf()
+        miniPosition = location.copyOf()
 
         val pos = computeCascadeLp(normalWidth, normalHeight)
         savedNormalX = pos[0]
@@ -971,53 +766,48 @@ internal class WindowScene(
         savedNormalW = normalWidth
         savedNormalH = normalHeight
 
-        windowLayoutParams = buildBaseLayoutParams(hangUpViewWidth, hangUpViewHeight, location[0], location[1])
-        applyMiniChromeLayout()
+        windowLayoutParams = buildBaseLayoutParams(miniWidth, miniHeight, location[0], location[1])
+        applyControlMode()
         textureView.setOnTouchListener(miniTouchListener)
-        AndroidHost.windowManager.addView(rootView, windowLayoutParams)
+        registerRoot()
     }
 
-    private fun applyNormalChromeLayout() {
-        cornerRadiusPx = computeEffectiveCornerRadius()
-        topPill.visibility = View.VISIBLE
-        leftCornerHandle.visibility = View.VISIBLE
-        rightCornerHandle.visibility = View.VISIBLE
-        leftCornerHandle.setCornerRadiusPx(cornerRadiusPx)
-        rightCornerHandle.setCornerRadiusPx(cornerRadiusPx)
-        leftCornerHandle.setState(WindowChromeTheme.ARC_IDLE, false)
-        rightCornerHandle.setState(WindowChromeTheme.ARC_IDLE, false)
-        borderView.setAccentOverride(null, false)
-        hideActionHint()
-        hidePopupMenu()
-        updateTopPillWidth(windowLayoutParams.width)
-        updateChromeStyle()
+    private fun registerRoot() {
+        hostTrace("MiniWindow.addView") {
+            AndroidHostServices.windowManager.addView(rootView, windowLayoutParams)
+        }
+        // The gesture may be cancelled before the first traversal attaches this view.
+        rootRegistered = true
     }
 
-    private fun applyMiniChromeLayout() {
-        cornerRadiusPx = WindowChromeTheme.CORNER_RADIUS_COMPACT_DP * density
-        topPill.visibility = View.GONE
-        leftCornerHandle.visibility = View.GONE
-        rightCornerHandle.visibility = View.GONE
-        borderView.setAccentOverride(null, false)
-        hideActionHint()
-        hidePopupMenu()
+    private fun applyControlMode(width: Int = windowLayoutParams.width) {
+        controls.setMiniMode(isMiniWindow, width)
         updateChromeStyle()
     }
 
     private fun setVisualCornerRadius(onScreenRadiusPx: Float, currentScale: Float = cardContainer.scaleX) {
-        val scale = currentScale.coerceAtLeast(0.1f)
+        val scale = currentScale.coerceAtLeast(.001f)
         val target = onScreenRadiusPx / scale
         val strokeScale = (1f / scale).coerceIn(0.4f, 3.0f)
-        if (abs(outlineRadiusPx - target) >= 0.35f) {
+        if (abs(outlineRadiusPx - target) * scale >= .25f || (target == 0f && outlineRadiusPx != 0f)) {
             outlineRadiusPx = target
             cardContainer.invalidateOutline()
         }
-        borderView.setStyle(target, isFocusedWindow && !isFloating && !isHidden, strokeScale)
+        controls.borderView.setStyle(target, isFocusedWindow && !isMiniWindow && !isHidden, strokeScale)
+        // The resize handles are inverse-scaled to keep their hit area in screen pixels.
+        if (!isMiniWindow && !isHidden && !isExpandingToFullscreen) {
+            controls.updateCornerRadius(onScreenRadiusPx)
+        }
     }
 
     private fun fadeOutSnapshotBridge(durationMs: Long) {
         if (!::snapshotBridgeView.isInitialized || snapshotBridgeView.visibility != View.VISIBLE) return
         snapshotBridgeView.animate().cancel()
+        if (durationMs <= 0L) {
+            if (centeredPreview || snapshotBridgeView.hasCenteredArtwork) snapshotBridgeView.panToCenter()
+            else snapshotBridgeView.clear()
+            return
+        }
         snapshotBridgeView.animate()
             .alpha(0f)
             .setDuration(durationMs)
@@ -1029,16 +819,20 @@ internal class WindowScene(
     }
 
     private fun updateChromeStyle() {
-        topPill.setFocusedState(isFocusedWindow)
-        outlineRadiusPx = cornerRadiusPx
-        borderView.setStyle(cornerRadiusPx, isFocusedWindow && !isFloating && !isHidden, 1f)
-        cardContainer.invalidateOutline()
+        controls.topPill.setFocusedState(isFocusedWindow)
+        if (inInteractiveStage) {
+            setVisualCornerRadius(WindowGeometry.radius(stageVisW, stageVisH, cornerFraction))
+        } else if (turningSwipeHome != null) {
+            setVisualCornerRadius(radius(normalWidth, normalHeight), 1f)
+        } else {
+            setVisualCornerRadius(radius(windowLayoutParams.width, windowLayoutParams.height), 1f)
+        }
     }
 
     // Runtime updates and screen geometry
 
     private fun applyDimPolicy(updateNow: Boolean = true, forceDisable: Boolean = false) {
-        val shouldDim = !forceDisable && !isDestroyed && !isClosing && !isFloating && !isHidden &&
+        val shouldDim = !forceDisable && !isDestroyed && !isClosing && !isMiniWindow && !isHidden &&
             !isExpandingToFullscreen && isFocusedWindow && config.dimScale > 0.005f
         if (shouldDim) {
             windowLayoutParams.flags = windowLayoutParams.flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
@@ -1052,11 +846,43 @@ internal class WindowScene(
         }
     }
 
+    // A drag or turn owns the current bounds. Coalesce settings changes until its final layout.
+    private var deferredOptions: WindowOptions? = null
+    private var deferredReset = false
+    private val applyDeferredOptions = Runnable {
+        deferredOptions?.let { applyRuntimeConfig(it, deferredReset) }
+    }
+
+    private fun resumeLayout() {
+        if (!active || isExpandingToFullscreen || isPreparedForHandoff || inInteractiveStage || isAnimating) return
+        if (deferredOptions != null && !mainHandler.hasCallbacks(applyDeferredOptions)) {
+            mainHandler.post(applyDeferredOptions)
+        }
+        resumeRequestedTurn()
+    }
+
     fun applyRuntimeConfig(next: WindowOptions, reset: Boolean) {
         if (!active || isExpandingToFullscreen) return
-        val sizeChanged = reset || next.portrait != config.portrait || next.landscape != config.landscape
+        val resetSize = reset || deferredReset
+        val fpsChanged = !next.sameFrameRatesAs(config)
+        val layoutChanged = resetSize || !next.sameLayoutAs(config)
+        if (layoutChanged && (isPreparedForHandoff || turningSwipeHome != null || inInteractiveStage || isAnimating)) {
+            deferredOptions = next
+            deferredReset = resetSize
+            if (fpsChanged) {
+                config = config.copy(focusedFps = next.focusedFps, unfocusedFps = next.unfocusedFps, miniFps = next.miniFps)
+                updatePresentation()
+            }
+            return
+        }
+        deferredOptions = null
+        deferredReset = false
+        val sizeChanged = resetSize || next.portrait != config.portrait || next.landscape != config.landscape
         val floatSizeChanged = next.miniature != config.miniature
+        val dimChanged = next.dim != config.dim
         config = next
+        if (fpsChanged) updatePresentation()
+        if (!layoutChanged) return
         val resolvedDpi = next.dpi.takeIf { it > 0 } ?: context.resources.displayMetrics.densityDpi
         if (resolvedDpi != displayDpi) {
             displayDpi = resolvedDpi
@@ -1071,29 +897,28 @@ internal class WindowScene(
             computeInitialNormalSize()
         }
 
-        val idle = !inInteractiveStage && !isAnimating && miniMorphAnimator == null &&
-            springAnim?.isRunning != true && closeAnimator?.isRunning != true && stageSettleAnim?.isRunning != true
-        if (isFloating || isHidden) {
+        if (isMiniWindow || isHidden) {
             if (sizeChanged) {
-                val clampedSaved = clampNormalLp(savedNormalX, savedNormalY, normalWidth, normalHeight)
+                val clampedSaved = viewport.clampDragOffset(savedNormalX, savedNormalY, normalWidth, normalHeight)
                 savedNormalW = normalWidth
                 savedNormalH = normalHeight
                 savedNormalX = clampedSaved[0]
                 savedNormalY = clampedSaved[1]
             }
-            if (floatSizeChanged && idle && !isHidden) {
+            if (floatSizeChanged && !isHidden) {
                 val norm = normalizeMiniLocation(getMiniLocation())
-                val target = resolveMiniSlot(hangUpPosition[0], norm[1])
-                lastMiniLocation = target.copyOf()
-                windowLayoutParams.width = hangUpViewWidth
-                windowLayoutParams.height = hangUpViewHeight
+                val target = resolveMiniSlot(miniDockPosition.onLeft, norm[1])
+                miniPosition = target.copyOf()
+                windowLayoutParams.width = miniWidth
+                windowLayoutParams.height = miniHeight
                 windowLayoutParams.x = target[0]
                 windowLayoutParams.y = target[1]
+                updateChromeStyle()
                 fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
                 applyDimPolicy(updateNow = true)
             }
-        } else if (sizeChanged && idle) {
-            val clamped = clampNormalLp(windowLayoutParams.x, windowLayoutParams.y, normalWidth, normalHeight)
+        } else if (sizeChanged) {
+            val clamped = viewport.clampDragOffset(windowLayoutParams.x, windowLayoutParams.y, normalWidth, normalHeight)
             windowLayoutParams.width = normalWidth
             windowLayoutParams.height = normalHeight
             windowLayoutParams.x = clamped[0]
@@ -1102,27 +927,35 @@ internal class WindowScene(
             savedNormalH = normalHeight
             savedNormalX = clamped[0]
             savedNormalY = clamped[1]
-            updateTopPillWidth(normalWidth)
+            controls.updateTopPillWidth(normalWidth)
+            updateChromeStyle()
             fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
             applyDimPolicy(updateNow = true)
-        } else {
+        } else if (dimChanged) {
             applyDimPolicy(updateNow = true)
         }
     }
 
-    fun setFocusedHighlight(focused: Boolean) {
+    fun setFocusedHighlight(focused: Boolean, transitioning: Boolean = false) {
         if (isFocusedWindow == focused) return
         isFocusedWindow = focused
-        if (!focused && ::popupMenu.isInitialized) {
-            hidePopupMenu()
-        }
-        if (::topPill.isInitialized) {
+        if (::controls.isInitialized) {
+            if (!focused) controls.hidePopupMenu()
             updateChromeStyle()
         }
-        applyDimPolicy(updateNow = true)
+        // The mode change will submit its own combined geometry, dim and frame policy.
+        if (transitioning) return
+        updatePresentation()
+        val flags = windowLayoutParams.flags
+        val dim = windowLayoutParams.dimAmount
+        applyDimPolicy(updateNow = false)
+        if (flags != windowLayoutParams.flags || dim != windowLayoutParams.dimAmount) {
+            safeUpdateLayout(rootView, windowLayoutParams)
+        }
     }
 
     fun getScreenBounds(): Rect {
+        turningSwipeHome?.let { return swipeBounds(it) }
         if (inInteractiveStage && stageVisW > 0f && stageVisH > 0f) {
             val left = stageVisLeft.roundToInt()
             val top = stageVisTop.roundToInt()
@@ -1133,16 +966,16 @@ internal class WindowScene(
         return Rect(left, top, left + windowLayoutParams.width, top + windowLayoutParams.height)
     }
 
-    fun getMiniLocation(): IntArray {
+    private fun getMiniLocation(): IntArray {
         if (isHidden) {
-            return intArrayOf(miniEdgeX(hangUpPosition[0]), windowLayoutParams.y)
+            return intArrayOf(miniEdgeX(miniDockPosition.onLeft), windowLayoutParams.y)
         }
         return intArrayOf(windowLayoutParams.x, windowLayoutParams.y)
     }
 
     fun getMiniSlotMetrics(): Triple<Boolean, Int, Int> {
-        val targetY = lastMiniLocation[1].takeIf { it != -1 } ?: windowLayoutParams.y
-        return Triple(hangUpPosition[0], targetY, hangUpViewHeight)
+        val targetY = miniPosition[1].takeIf { it != -1 } ?: windowLayoutParams.y
+        return Triple(miniDockPosition.onLeft, targetY, miniHeight)
     }
 
     private fun resolveMiniSlot(preferLeft: Boolean, preferredY: Int): IntArray {
@@ -1150,57 +983,54 @@ internal class WindowScene(
             requester = this,
             preferLeft = preferLeft,
             preferredY = preferredY,
-            reqHeight = hangUpViewHeight,
+            reqHeight = miniHeight,
             minY = miniTopY(),
             maxY = miniBottomY()
         )
-        hangUpPosition[0] = resolvedLeft
-        hangUpPosition[1] = resolvedY <= 0
+        miniDockPosition.onLeft = resolvedLeft
+        miniDockPosition.atTop = resolvedY <= 0
         return intArrayOf(miniEdgeX(resolvedLeft), resolvedY)
     }
 
     fun syncHiddenDockState(onLeft: Boolean, dockY: Int) {
-        hangUpPosition[0] = onLeft
-        hangUpPosition[1] = dockY <= 0
-        lastMiniLocation[0] = miniEdgeX(onLeft)
-        lastMiniLocation[1] = dockY
+        miniDockPosition.onLeft = onLeft
+        miniDockPosition.atTop = dockY <= 0
+        miniPosition[0] = miniEdgeX(onLeft)
+        miniPosition[1] = dockY
         if (isHidden && !isDestroyed) {
-            windowLayoutParams.x = lastMiniLocation[0]
+            windowLayoutParams.x = miniPosition[0]
             windowLayoutParams.y = dockY
         }
     }
 
-    fun revealFromHidden(onLeft: Boolean, preferredY: Int) {
-        if (isDestroyed || isClosing) return
+    fun revealFromHidden(onLeft: Boolean = miniDockPosition.onLeft, preferredY: Int = miniPosition[1]) {
+        if (!active || !isHidden) return
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
         cancelCardAnimations()
-        isFloating = true
+        HiddenDockController.unregisterHiddenWindow(this, animateRetract = true)
+        isMiniWindow = true
         isHidden = false
         val target = resolveMiniSlot(onLeft, preferredY)
-        val resolvedLeft = hangUpPosition[0]
-        lastMiniLocation = target.copyOf()
+        val resolvedLeft = miniDockPosition.onLeft
+        miniPosition = target.copyOf()
 
-        windowLayoutParams.width = hangUpViewWidth
-        windowLayoutParams.height = hangUpViewHeight
-        windowLayoutParams.flags = windowLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        windowLayoutParams.x = target[0]
-        windowLayoutParams.y = target[1]
-        applyMiniChromeLayout()
+        applyControlMode()
         textureView.setOnTouchListener(miniTouchListener)
-        fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
-        safeUpdateLayout(rootView, windowLayoutParams)
+        // The capsule can be tapped while the host still covers the screen.
+        exitInteractiveStage(miniWidth, miniHeight, target[0], target[1])
 
-        val startTx = if (resolvedLeft) -hangUpViewWidth * 0.82f else hangUpViewWidth * 0.82f
-        cardContainer.pivotX = hangUpViewWidth / 2f
-        cardContainer.pivotY = hangUpViewHeight / 2f
+        val startTx = if (resolvedLeft) -miniWidth * 0.82f else miniWidth * 0.82f
+        cardContainer.pivotX = miniWidth / 2f
+        cardContainer.pivotY = miniHeight / 2f
         cardContainer.scaleX = 0.90f
         cardContainer.scaleY = 0.90f
         cardContainer.alpha = 0.35f
         cardContainer.translationX = startTx
         cardContainer.translationY = 0f
         rootView.visibility = View.VISIBLE
+        updatePresentation()
         textureView.invalidate()
+        revealingMini = true
         cardContainer.animate()
             .setUpdateListener(null)
             .alpha(1f)
@@ -1210,29 +1040,38 @@ internal class WindowScene(
             .setDuration(210L)
             .setInterpolator(EXPAND_INTERPOLATOR)
             .withEndAction {
-                cardContainer.scaleX = 1f
-                cardContainer.scaleY = 1f
-                cardContainer.alpha = 1f
-                cardContainer.translationX = 0f
-                cardContainer.translationY = 0f
+                finishMiniReveal()
                 textureView.invalidate()
             }
             .start()
     }
 
-    fun moveToAnchor(ax: Int, ay: Int) {
-        if (isDestroyed || isClosing || isFloating || isHidden) return
+    private fun finishMiniReveal() {
+        revealingMini = false
+        cardContainer.scaleX = 1f
+        cardContainer.scaleY = 1f
+        cardContainer.alpha = 1f
+        cardContainer.translationX = 0f
+        cardContainer.translationY = 0f
+    }
+
+    private fun moveToAnchor(ax: Int, ay: Int) {
+        if (!normal) return
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
         val curBounds = getScreenBounds()
         val targetW = curBounds.width().coerceAtLeast(2)
         val targetH = curBounds.height().coerceAtLeast(2)
-        val clamped = clampInitialAnchorLp(ax, ay, targetW, targetH)
+        val clamped = viewport.clampLaunchAnchor(ax, ay, targetW, targetH)
         savedNormalX = clamped[0]
         savedNormalY = clamped[1]
         val startCx = curBounds.exactCenterX() - realScreenWidth / 2f
         val startCy = curBounds.exactCenterY() - realScreenHeight / 2f
-        if (abs(clamped[0] - startCx) < 1f && abs(clamped[1] - startCy) < 1f) return
+        if (abs(clamped[0] - startCx) < 1f && abs(clamped[1] - startCy) < 1f) {
+            // A cancelled spring no longer owns the final WindowManager resize.
+            if (inInteractiveStage) exitInteractiveStage(targetW, targetH, clamped[0], clamped[1])
+            return
+        }
+        cancelOpening()
         enterInteractiveStage(nonTouchable = false)
         springAnim = SpringAnimator(
             stiffness = 260f,
@@ -1256,11 +1095,6 @@ internal class WindowScene(
         }
     }
 
-    fun moveToTop() {
-        if (isDestroyed) return
-        WindowRuntime.onWindowInteracted(displayId)
-    }
-
     fun raiseWindowInWms() {
         if (isDestroyed) return
         try {
@@ -1272,236 +1106,55 @@ internal class WindowScene(
         }
     }
 
-    // Popup Menu & Action Hint
-
-    private fun togglePopupMenu() {
-        if (isMenuOpen) hidePopupMenu() else showPopupMenu()
-    }
-
-    private fun showPopupMenu() {
-        if (isFloating || isHidden || isDestroyed || isClosing) return
-        isMenuOpen = true
-        popupMenu.animate().cancel()
-        popupMenu.pivotY = 0f
-        popupMenu.pivotX = (popupMenu.width.takeIf { it > 0 } ?: (164f * density).toInt()) / 2f
-        popupMenu.visibility = View.VISIBLE
-        popupMenu.alpha = 0f
-        popupMenu.scaleX = 0.60f
-        popupMenu.scaleY = 0.60f
-        popupMenu.translationY = -8f * density
-        popupMenu.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationY(0f)
-            .setDuration(170L)
-            .setInterpolator(OvershootInterpolator(1.08f))
-            .start()
-    }
-
-    private fun hidePopupMenu(immediate: Boolean = false) {
-        if (!isMenuOpen && popupMenu.visibility == View.GONE) return
-        isMenuOpen = false
-        popupMenu.animate().cancel()
-        if (immediate || popupMenu.visibility != View.VISIBLE || !popupMenu.isAttachedToWindow) {
-            popupMenu.visibility = View.GONE
-            popupMenu.alpha = 1f
-            popupMenu.scaleX = 1f
-            popupMenu.scaleY = 1f
-            popupMenu.translationY = 0f
-            return
-        }
-        popupMenu.pivotY = 0f
-        popupMenu.pivotX = (popupMenu.width.takeIf { it > 0 } ?: (164f * density).toInt()) / 2f
-        popupMenu.animate()
-            .alpha(0f)
-            .scaleX(0.65f)
-            .scaleY(0.65f)
-            .translationY(-6f * density)
-            .setDuration(120L)
-            .setInterpolator(AccelerateInterpolator())
-            .withEndAction {
-                if (!isMenuOpen) {
-                    popupMenu.visibility = View.GONE
-                    popupMenu.alpha = 1f
-                    popupMenu.scaleX = 1f
-                    popupMenu.scaleY = 1f
-                    popupMenu.translationY = 0f
-                }
+    private fun onWindowAction(action: WindowControls.Action) {
+        when (action) {
+            WindowControls.Action.MAXIMIZE -> if (!isMiniWindow && !isHidden && !isClosing && !isExpandingToFullscreen) {
+                isExpandingToFullscreen = true
+                isAnimating = true
+                startSurfaceControlledExpand()
             }
-            .start()
-    }
-
-    private fun showActionHint(text: String, atTop: Boolean = false) {
-        val lp = actionHintPill.layoutParams as? FrameLayout.LayoutParams
-        val desiredGravity = (if (atTop) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
-        if (lp != null && lp.gravity != desiredGravity) {
-            lp.gravity = desiredGravity
-            if (atTop) {
-                lp.topMargin = topPillHeightPx + (4f * density).roundToInt()
-                lp.bottomMargin = 0
-            } else {
-                lp.topMargin = 0
-                lp.bottomMargin = (14f * density).roundToInt()
-            }
-            actionHintPill.layoutParams = lp
-        }
-        if (actionHintPill.text != text) actionHintPill.text = text
-        if (actionHintPill.visibility != View.VISIBLE) {
-            actionHintPill.alpha = 0f
-            actionHintPill.visibility = View.VISIBLE
-            actionHintPill.animate().alpha(1f).setDuration(110).start()
-        }
-    }
-
-    private fun hideActionHint() {
-        if (actionHintPill.visibility != View.GONE) {
-            actionHintPill.animate().cancel()
-            actionHintPill.visibility = View.GONE
+            WindowControls.Action.MINIMIZE -> enterMiniMode()
+            WindowControls.Action.CLOSE -> animateAndCloseToBackground()
+            WindowControls.Action.ROTATE -> toggleVirtualDisplayRotation()
         }
     }
 
     // Normal mode touch handlers
 
-    private fun attachNormalTouchHandlers() {
-        textureView.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                hidePopupMenu()
-                if (displayId > 0) WindowRuntime.onWindowInteracted(displayId)
-            }
-            forwardMotionEvent(event)
-            true
+    private val normalTouchListener = View.OnTouchListener { _, event ->
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            controls.hidePopupMenu()
+            if (displayId > 0) WindowRuntime.onWindowInteracted(displayId)
         }
+        forwardMotionEvent(event)
+        true
+    }
+
+    private fun attachNormalTouchHandlers() {
+        textureView.setOnTouchListener(normalTouchListener)
+        // Only the texture changes listener in mini mode. The controls stay attached.
+        if (dragFeedback != null) return
         setupTopPillTouch()
-        setupCornerHandleTouch(leftCornerHandle, isLeft = true)
-        setupCornerHandleTouch(rightCornerHandle, isLeft = false)
+        setupCornerHandleTouch(controls.leftCornerHandle, isLeft = true)
+        setupCornerHandleTouch(controls.rightCornerHandle, isLeft = false)
     }
 
     private fun setupTopPillTouch() {
-        var downRawX = 0f
-        var downRawY = 0f
+        val drag = TopDrag(context, density, statusBarHeightPx, navBarHeightPx, topPillHeightPx)
         var startLpX = 0
         var startLpY = 0
-        var startLeft = 0f
-        var startTop = 0f
-        var dragging = false
         var doubleTapHandled = false
-        var topZone = TOP_ZONE_NONE
-        var lastRawDesiredTop = 0f
-        var baseDragW = 0
-        var baseDragH = 0
-        var curCenterX = 0f
-        var curDesiredTop = 0f
-        var topExpandFactor = 0f
-        var bottomCloseFactor = 0f
-        var lastOverTopPull = 0f
-        var lastOverBottomPull = 0f
-        var activePointerId = MotionEvent.INVALID_POINTER_ID
-        var velocityTracker: VelocityTracker? = null
-
-        fun renderTopDragTransform() {
-            if (!inInteractiveStage || baseDragW <= 0 || baseDragH <= 0) return
-            val expandPullT = (lastOverTopPull / (lastOverTopPull + 64f * density)).coerceIn(0f, 1f)
-            val closePullT = (lastOverBottomPull / (lastOverBottomPull + 72f * density)).coerceIn(0f, 1f)
-            val maxExpandW = realScreenWidth * 0.96f
-            val maxExpandH = (realScreenHeight - statusBarHeightPx - navBarHeightPx - 8f * density)
-                .coerceAtLeast(baseDragH.toFloat())
-            val expandCapScale = min(
-                maxExpandW / baseDragW.coerceAtLeast(1),
-                maxExpandH / baseDragH.coerceAtLeast(1)
-            ).coerceAtLeast(1f)
-            val expandScale = (1f + (0.05f + 0.06f * expandPullT) * topExpandFactor).coerceIn(1f, expandCapScale)
-            val closeScale = (1f - (0.10f + 0.08f * closePullT) * bottomCloseFactor).coerceIn(0.75f, 1f)
-            val totalScale = expandScale * closeScale
-            val visW = baseDragW * totalScale
-            val visH = baseDragH * totalScale
-            val sideSafe = 8f * density
-            val visLeft = if (topExpandFactor > 0.01f) {
-                (curCenterX - visW / 2f).coerceIn(sideSafe, (realScreenWidth - visW - sideSafe).coerceAtLeast(sideSafe))
-            } else {
-                curCenterX - visW / 2f
-            }
-            val baseTop = if (topExpandFactor > 0.01f) {
-                lerp(curDesiredTop, statusBarHeightPx.toFloat(), topExpandFactor)
-            } else {
-                curDesiredTop
-            }
-            val visTop = baseTop + (14f * density * closePullT + 10f * density) * bottomCloseFactor
-            val visAlpha = (1f - (0.14f + 0.14f * closePullT) * bottomCloseFactor).coerceIn(0.65f, 1f)
-            applyStageTransform(visLeft, visTop, visW, visH, onScreenRadiusPx = cornerRadiusPx, cardAlpha = visAlpha)
-        }
-
-        fun animateTopExpandFactor(target: Float, onEnd: (() -> Unit)? = null) {
-            topExpandEntryAnim?.cancel()
-            topExpandEntryAnim = null
-            if (abs(topExpandFactor - target) < 0.005f) {
-                topExpandFactor = target
-                onEnd?.invoke()
-                return
-            }
-            val start = topExpandFactor
-            topExpandEntryAnim = ValueAnimator.ofFloat(start, target).apply {
-                duration = 140L
-                interpolator = EXPAND_INTERPOLATOR
-                addUpdateListener { anim ->
-                    topExpandFactor = anim.animatedValue as Float
-                    renderTopDragTransform()
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    private var cancelled = false
-                    override fun onAnimationCancel(animation: Animator) {
-                        cancelled = true
-                        topExpandEntryAnim = null
-                    }
-                    override fun onAnimationEnd(animation: Animator) {
-                        topExpandEntryAnim = null
-                        if (!cancelled) onEnd?.invoke()
-                    }
-                })
-                start()
+        var topZone = DragZone.NONE
+        val feedback = DragFeedbackMotion(EXPAND_INTERPOLATOR) {
+            if (!inInteractiveStage || drag.width <= 0 || drag.height <= 0) return@DragFeedbackMotion
+            drag.render(realScreenWidth, realScreenHeight, topExpandFactor, bottomCloseFactor) { x, y, w, h, alpha ->
+                applyStageTransform(x, y, w, h, cardAlpha = alpha)
             }
         }
-
-        fun animateBottomCloseFactor(target: Float, onEnd: (() -> Unit)? = null) {
-            bottomCloseEntryAnim?.cancel()
-            bottomCloseEntryAnim = null
-            if (abs(bottomCloseFactor - target) < 0.005f) {
-                bottomCloseFactor = target
-                onEnd?.invoke()
-                return
-            }
-            val start = bottomCloseFactor
-            bottomCloseEntryAnim = ValueAnimator.ofFloat(start, target).apply {
-                duration = 140L
-                interpolator = EXPAND_INTERPOLATOR
-                addUpdateListener { anim ->
-                    bottomCloseFactor = anim.animatedValue as Float
-                    renderTopDragTransform()
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    private var cancelled = false
-                    override fun onAnimationCancel(animation: Animator) {
-                        cancelled = true
-                        bottomCloseEntryAnim = null
-                    }
-                    override fun onAnimationEnd(animation: Animator) {
-                        bottomCloseEntryAnim = null
-                        if (!cancelled) onEnd?.invoke()
-                    }
-                })
-                start()
-            }
-        }
-
-        fun cancelZoneAnims() {
-            topExpandEntryAnim?.cancel()
-            topExpandEntryAnim = null
-            bottomCloseEntryAnim?.cancel()
-            bottomCloseEntryAnim = null
-        }
+        dragFeedback = feedback
 
         fun settleDragToStageExit(targetLpX: Int, targetLpY: Int) {
-            if (!inInteractiveStage || baseDragW <= 0 || baseDragH <= 0) {
+            if (!inInteractiveStage || drag.width <= 0 || drag.height <= 0) {
                 savedNormalX = targetLpX
                 savedNormalY = targetLpY
                 return
@@ -1511,396 +1164,222 @@ internal class WindowScene(
             val fromW = stageVisW
             val fromH = stageVisH
             val fromAlpha = cardContainer.alpha
-            val toLeft = realScreenWidth / 2f + targetLpX - baseDragW / 2f
-            val toTop = realScreenHeight / 2f + targetLpY - baseDragH / 2f
-            val toW = baseDragW.toFloat()
-            val toH = baseDragH.toFloat()
+            val toLeft = realScreenWidth / 2f + targetLpX - drag.width / 2f
+            val toTop = realScreenHeight / 2f + targetLpY - drag.height / 2f
+            val toW = drag.width.toFloat()
+            val toH = drag.height.toFloat()
             if (abs(fromLeft - toLeft) < 1f && abs(fromTop - toTop) < 1f &&
                 abs(fromW - toW) < 1f && abs(fromH - toH) < 1f && abs(fromAlpha - 1f) < 0.01f
             ) {
-                exitInteractiveStage(baseDragW, baseDragH, targetLpX, targetLpY, touchable = true)
-                savedNormalW = baseDragW
-                savedNormalH = baseDragH
+                exitInteractiveStage(drag.width, drag.height, targetLpX, targetLpY, touchable = true)
+                savedNormalW = drag.width
+                savedNormalH = drag.height
                 savedNormalX = targetLpX
                 savedNormalY = targetLpY
                 return
             }
             stageSettleAnim?.cancel()
-            stageSettleAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 160L
-                interpolator = EXPAND_INTERPOLATOR
-                addUpdateListener { anim ->
-                    if (!inInteractiveStage) return@addUpdateListener
-                    val f = anim.animatedValue as Float
+            stageSettleAnim = animateWindowSettle(
+                curve = EXPAND_INTERPOLATOR,
+                onFrame = { f ->
+                    if (!inInteractiveStage) return@animateWindowSettle
                     applyStageTransform(
                         lerp(fromLeft, toLeft, f),
                         lerp(fromTop, toTop, f),
                         lerp(fromW, toW, f),
                         lerp(fromH, toH, f),
-                        onScreenRadiusPx = cornerRadiusPx,
                         cardAlpha = lerp(fromAlpha, 1f, f)
                     )
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    private var cancelled = false
-                    override fun onAnimationCancel(animation: Animator) {
-                        cancelled = true
-                        stageSettleAnim = null
+                },
+                onRelease = { stageSettleAnim = null },
+                onFinish = {
+                    if (!isDestroyed && !isClosing && inInteractiveStage) {
+                        exitInteractiveStage(drag.width, drag.height, targetLpX, targetLpY, touchable = true)
+                        savedNormalW = drag.width
+                        savedNormalH = drag.height
+                        savedNormalX = targetLpX
+                        savedNormalY = targetLpY
                     }
-                    override fun onAnimationEnd(animation: Animator) {
-                        stageSettleAnim = null
-                        if (!cancelled && !isDestroyed && !isClosing && inInteractiveStage) {
-                            exitInteractiveStage(baseDragW, baseDragH, targetLpX, targetLpY, touchable = true)
-                            savedNormalW = baseDragW
-                            savedNormalH = baseDragH
-                            savedNormalX = targetLpX
-                            savedNormalY = targetLpY
-                        }
-                    }
-                })
-                start()
-            }
+                },
+            )
         }
 
-        fun applyTopZone(newZone: Int) {
+        fun applyTopZone(newZone: DragZone) {
             if (newZone == topZone) return
             val prevZone = topZone
             topZone = newZone
-            if (prevZone == TOP_ZONE_FULLSCREEN && newZone != TOP_ZONE_FULLSCREEN) {
-                animateTopExpandFactor(0f)
+            if (prevZone == DragZone.FULLSCREEN && newZone != DragZone.FULLSCREEN) {
+                feedback.expandTo(0f)
             }
-            if (prevZone == TOP_ZONE_CLOSE && newZone != TOP_ZONE_CLOSE) {
-                animateBottomCloseFactor(0f)
+            if (prevZone == DragZone.CLOSE && newZone != DragZone.CLOSE) {
+                feedback.closeTo(0f)
             }
             when (topZone) {
-                TOP_ZONE_FULLSCREEN -> {
-                    borderView.setAccentOverride(WindowChromeTheme.ARC_FULLSCREEN, thick = true)
-                    animateTopExpandFactor(1f)
-                    showActionHint("松手全屏", atTop = true)
-                    runCatching { topPill.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                DragZone.FULLSCREEN -> {
+                    controls.borderView.setAccentOverride(WindowChromeTheme.ARC_FULLSCREEN, thick = true)
+                    feedback.expandTo(1f)
+                    controls.showTopHint(HostStrings.hintReleaseFullscreen(context))
                 }
-                TOP_ZONE_CLOSE -> {
-                    borderView.setAccentOverride(0xE0FF5A5F.toInt(), thick = true)
-                    animateBottomCloseFactor(1f)
-                    showActionHint("松手放入后台", atTop = true)
-                    runCatching { topPill.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                DragZone.CLOSE -> {
+                    controls.borderView.setAccentOverride(0xE0FF5A5F.toInt(), thick = true)
+                    feedback.closeTo(1f)
+                    controls.showTopHint(HostStrings.hintReleaseBackground(context))
                 }
-                TOP_ZONE_MINI -> {
-                    borderView.setAccentOverride(null, false)
-                    showActionHint("松手切换迷你窗", atTop = true)
-                    runCatching { topPill.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                DragZone.MINI -> {
+                    controls.borderView.setAccentOverride(null, false)
+                    controls.showTopHint(HostStrings.hintReleaseMini(context))
                 }
                 else -> {
-                    borderView.setAccentOverride(null, false)
-                    hideActionHint()
+                    controls.borderView.setAccentOverride(null, false)
+                    controls.hideActionHint()
                 }
             }
+        }
+
+        fun settleTopDrag() {
+            val clamped = viewport.clampDragOffset(
+                (drag.centerX - realScreenWidth / 2f).roundToInt(),
+                (drag.top + drag.height / 2f - realScreenHeight / 2f).roundToInt(),
+                drag.width, drag.height
+            )
+            settleDragToStageExit(clamped[0], clamped[1])
+        }
+
+        fun cancelTopDrag() {
+            controls.hideActionHint()
+            feedback.cancel()
+            controls.borderView.setAccentOverride(null, false)
+            if (inInteractiveStage && drag.active) settleTopDrag()
+            drag.cancel()
+            topZone = DragZone.NONE
         }
 
         val topGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (!isFloating && !isHidden && !isAnimating && !isClosing) {
-                    togglePopupMenu()
+                if (!isMiniWindow && !isHidden && !isAnimating && !isClosing && !isDestroyed) {
+                    controls.togglePopupMenu()
                 }
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (!isFloating && !isHidden && !isAnimating && !isClosing) {
+                if (!isMiniWindow && !isHidden && !isAnimating && !isClosing) {
                     doubleTapHandled = true
-                    topZone = TOP_ZONE_NONE
-                    cancelZoneAnims()
-                    borderView.setAccentOverride(null, false)
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
-                    velocityTracker?.recycle()
-                    velocityTracker = null
-                    hidePopupMenu()
-                    hideActionHint()
+                    topZone = DragZone.NONE
+                    feedback.cancel()
+                    controls.borderView.setAccentOverride(null, false)
+                    drag.cancel()
+                    controls.hidePopupMenu()
+                    controls.hideActionHint()
                     enterMiniMode()
                 }
                 return true
             }
         })
 
-        topPill.setOnTouchListener { _, event ->
-            if (isFloating || isHidden || isExpandingToFullscreen || isClosing) {
-                topZone = TOP_ZONE_NONE
-                cancelZoneAnims()
-                borderView.setAccentOverride(null, false)
-                velocityTracker?.recycle()
-                velocityTracker = null
-                activePointerId = MotionEvent.INVALID_POINTER_ID
-                hideActionHint()
+        controls.topPill.setOnTouchListener { _, event ->
+            if (isMiniWindow || isHidden || isExpandingToFullscreen || isClosing) {
+                topZone = DragZone.NONE
+                feedback.cancel()
+                controls.borderView.setAccentOverride(null, false)
+                drag.cancel()
+                controls.hideActionHint()
                 return@setOnTouchListener true
             }
 
             val action = event.actionMasked
             if (action == MotionEvent.ACTION_DOWN) {
-                activePointerId = event.getPointerId(0)
                 doubleTapHandled = false
-                topZone = TOP_ZONE_NONE
-            } else if (activePointerId == MotionEvent.INVALID_POINTER_ID) {
-                return@setOnTouchListener true
-            } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                topZone = DragZone.NONE
+            } else if (!drag.active || action == MotionEvent.ACTION_POINTER_DOWN) {
                 return@setOnTouchListener true
             } else if (action == MotionEvent.ACTION_POINTER_UP) {
-                if (event.getPointerId(event.actionIndex) != activePointerId) {
-                    return@setOnTouchListener true
-                }
-                hideActionHint()
-                cancelZoneAnims()
-                borderView.setAccentOverride(null, false)
-                velocityTracker?.recycle()
-                velocityTracker = null
-                activePointerId = MotionEvent.INVALID_POINTER_ID
-                if (dragging) {
-                    val clamped = clampNormalLp(
-                        (curCenterX - realScreenWidth / 2f).roundToInt(),
-                        (curDesiredTop + baseDragH / 2f - realScreenHeight / 2f).roundToInt(),
-                        baseDragW, baseDragH
-                    )
-                    settleDragToStageExit(clamped[0], clamped[1])
-                }
-                dragging = false
-                topZone = TOP_ZONE_NONE
+                if (drag.pointerLifted(event)) cancelTopDrag()
                 return@setOnTouchListener true
-            } else {
-                val ptrIdx = event.findPointerIndex(activePointerId)
-                if (ptrIdx < 0) return@setOnTouchListener true
+            } else if (action != MotionEvent.ACTION_CANCEL && !drag.containsPointer(event)) {
+                return@setOnTouchListener true
             }
 
             topGestureDetector.onTouchEvent(event)
-            if (doubleTapHandled || isFloating || isHidden) {
-                velocityTracker?.recycle()
-                velocityTracker = null
-                activePointerId = MotionEvent.INVALID_POINTER_ID
-                dragging = false
-                topZone = TOP_ZONE_NONE
-                hideActionHint()
+            if (doubleTapHandled || isMiniWindow || isHidden) {
+                drag.cancel()
+                topZone = DragZone.NONE
+                controls.hideActionHint()
                 return@setOnTouchListener true
             }
 
             when (action) {
                 MotionEvent.ACTION_DOWN -> {
                     cancelSpringAnimations()
-                    cancelCoalescedLayout()
-                    cancelZoneAnims()
-                    borderView.setAccentOverride(null, false)
-                    val curBounds = getScreenBounds()
-                    baseDragW = curBounds.width().coerceAtLeast(2)
-                    baseDragH = curBounds.height().coerceAtLeast(2)
-                    startLeft = curBounds.left.toFloat()
-                    startTop = curBounds.top.toFloat()
-                    curCenterX = curBounds.exactCenterX()
-                    curDesiredTop = startTop
-                    topExpandFactor = 0f
-                    bottomCloseFactor = 0f
-                    lastOverTopPull = 0f
-                    lastOverBottomPull = 0f
-                    topZone = TOP_ZONE_NONE
-                    lastRawDesiredTop = startTop
+                    controls.borderView.setAccentOverride(null, false)
+                    drag.position(getScreenBounds())
+                    feedback.reset()
                     if (displayId > 0) WindowRuntime.onWindowInteracted(displayId)
-                    velocityTracker?.recycle()
-                    velocityTracker = VelocityTracker.obtain()
-                    trackRawMovement(velocityTracker, event)
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    startLpX = (curCenterX - realScreenWidth / 2f).roundToInt()
-                    startLpY = (startTop + baseDragH / 2f - realScreenHeight / 2f).roundToInt()
-                    dragging = false
+                    drag.begin(event)
+                    startLpX = (drag.centerX - realScreenWidth / 2f).roundToInt()
+                    startLpY = (drag.top + drag.height / 2f - realScreenHeight / 2f).roundToInt()
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    trackRawMovement(velocityTracker, event)
-                    val dx = event.rawX - downRawX
-                    val dy = event.rawY - downRawY
-                    if (!dragging && hypot(dx, dy) >= touchSlop) {
-                        dragging = true
-                        hidePopupMenu()
+                    if (drag.move(event)) {
+                        controls.hidePopupMenu()
+                        cancelOpening()
                         enterInteractiveStage(nonTouchable = false)
                     }
-                    if (dragging) {
-                        val minTop = statusBarHeightPx.toFloat()
-                        val maxTop = (realScreenHeight - navBarHeightPx - topPillHeightPx - 36f * density).coerceAtLeast(minTop)
-                        val rawDesiredTop = startTop + dy
-                        lastRawDesiredTop = rawDesiredTop
-                        curDesiredTop = rawDesiredTop.coerceIn(minTop, maxTop)
-                        curCenterX = startLeft + baseDragW / 2f + dx
-
-                        val nearSideEdge = curCenterX <= realScreenWidth * 0.12f || curCenterX >= realScreenWidth * 0.88f
-                        val overTopPull = (minTop - rawDesiredTop).coerceAtLeast(0f)
-                        val overBottomPull = (rawDesiredTop - maxTop).coerceAtLeast(0f)
-                        lastOverTopPull = overTopPull
-                        lastOverBottomPull = overBottomPull
-                        val topTriggerPx = 22f * density
-                        val topReleasePx = 10f * density
-                        val bottomTriggerPx = 22f * density
-                        val bottomReleasePx = 10f * density
-
-                        val inTopZone = if (topZone == TOP_ZONE_FULLSCREEN) {
-                            overTopPull >= topReleasePx || event.rawY <= statusBarHeightPx * 0.95f
-                        } else {
-                            overTopPull >= topTriggerPx ||
-                                (event.rawY <= statusBarHeightPx * 0.82f && rawDesiredTop <= minTop + 8f * density && dy < -touchSlop)
-                        }
-                        val inBottomZone = !inTopZone && if (topZone == TOP_ZONE_CLOSE) {
-                            overBottomPull >= bottomReleasePx || event.rawY >= realScreenHeight - navBarHeightPx - 36f * density
-                        } else {
-                            overBottomPull >= bottomTriggerPx ||
-                                (event.rawY >= realScreenHeight - navBarHeightPx - 24f * density && rawDesiredTop >= maxTop - 12f * density && dy > touchSlop)
-                        }
-
-                        val nextZone = when {
-                            inTopZone -> TOP_ZONE_FULLSCREEN
-                            inBottomZone -> TOP_ZONE_CLOSE
-                            nearSideEdge -> TOP_ZONE_MINI
-                            else -> TOP_ZONE_NONE
-                        }
-                        applyTopZone(nextZone)
-                        renderTopDragTransform()
+                    if (drag.dragging) {
+                        applyTopZone(drag.update(event.rawY, realScreenWidth, realScreenHeight, topZone))
+                        feedback.render()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    hideActionHint()
-                    trackRawMovement(velocityTracker, event)
-                    velocityTracker?.computeCurrentVelocity(
-                        1000,
-                        ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
-                    )
-                    val vx = velocityTracker?.xVelocity ?: 0f
-                    val vy = velocityTracker?.yVelocity ?: 0f
-                    velocityTracker?.recycle()
-                    velocityTracker = null
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
-                    val releasedZone = topZone
-                    topZone = TOP_ZONE_NONE
-
-                    if (dragging) {
-                        val minTop = statusBarHeightPx.toFloat()
-                        val maxTop = (realScreenHeight - navBarHeightPx - topPillHeightPx - 36f * density).coerceAtLeast(minTop)
-                        val nearLeftEdge = curCenterX <= realScreenWidth * 0.12f
-                        val nearRightEdge = curCenterX >= realScreenWidth * 0.88f
-                        val fastHorizontalFling = abs(vx) > FLING_MINI_VELOCITY && abs(vx) > abs(vy) * 1.4f
-                        val fastUpFling = vy < -FLING_VERTICAL_VELOCITY && abs(vy) > abs(vx) * 1.4f &&
-                            (lastRawDesiredTop <= minTop + 44f * density || event.rawY <= statusBarHeightPx + 88f * density)
-                        val fastDownFling = vy > FLING_VERTICAL_VELOCITY && abs(vy) > abs(vx) * 1.4f &&
-                            (lastRawDesiredTop >= maxTop - 44f * density || event.rawY >= realScreenHeight - navBarHeightPx - 110f * density)
-
-                        if (releasedZone == TOP_ZONE_FULLSCREEN || fastUpFling) {
-                            cancelZoneAnims()
-                            borderView.setAccentOverride(null, false)
-                            if (baseDragW > 0 && baseDragH > 0) {
-                                savedNormalW = baseDragW
-                                savedNormalH = baseDragH
+                    controls.hideActionHint()
+                    val moved = drag.finish(event)
+                    val released = if (moved) {
+                        drag.releaseZone(event.rawY, realScreenWidth, realScreenHeight, topZone)
+                    } else DragZone.NONE
+                    topZone = DragZone.NONE
+                    feedback.cancel()
+                    if (released != DragZone.CLOSE) controls.borderView.setAccentOverride(null, false)
+                    when (released) {
+                        DragZone.FULLSCREEN -> {
+                            if (drag.width > 0 && drag.height > 0) {
+                                savedNormalW = drag.width
+                                savedNormalH = drag.height
                             }
                             isExpandingToFullscreen = true
                             isAnimating = true
                             startSurfaceControlledExpand()
-                        } else if (releasedZone == TOP_ZONE_CLOSE || fastDownFling) {
-                            cancelZoneAnims()
-                            animateAndCloseToBackground(slideDown = true)
-                        } else if (releasedZone == TOP_ZONE_MINI || fastHorizontalFling || nearLeftEdge || nearRightEdge) {
-                            cancelZoneAnims()
-                            borderView.setAccentOverride(null, false)
-                            val dockLeft = if (fastHorizontalFling) vx < 0f else curCenterX < realScreenWidth / 2f
-                            enterMiniMode(
-                                dockOnLeft = dockLeft,
-                                initialVx = vx,
-                                initialVy = vy,
-                                preserveNormalW = if (baseDragW > 0) baseDragW else -1,
-                                preserveNormalH = if (baseDragH > 0) baseDragH else -1,
-                                preserveNormalX = startLpX,
-                                preserveNormalY = startLpY
-                            )
-                        } else {
-                            cancelZoneAnims()
-                            borderView.setAccentOverride(null, false)
-                            val curLpX = (curCenterX - realScreenWidth / 2f).roundToInt()
-                            val curLpY = (curDesiredTop + baseDragH / 2f - realScreenHeight / 2f).roundToInt()
-                            val clamped = clampNormalLp(curLpX, curLpY, baseDragW, baseDragH)
-                            settleDragToStageExit(clamped[0], clamped[1])
                         }
-                    } else {
-                        cancelZoneAnims()
-                        borderView.setAccentOverride(null, false)
-                    }
-                    dragging = false
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    hideActionHint()
-                    cancelZoneAnims()
-                    borderView.setAccentOverride(null, false)
-                    velocityTracker?.recycle()
-                    velocityTracker = null
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
-                    if (dragging) {
-                        val clamped = clampNormalLp(
-                            (curCenterX - realScreenWidth / 2f).roundToInt(),
-                            (curDesiredTop + baseDragH / 2f - realScreenHeight / 2f).roundToInt(),
-                            baseDragW, baseDragH
+                        DragZone.CLOSE -> animateAndCloseToBackground(slideDown = true)
+                        DragZone.MINI -> enterMiniMode(
+                            dockOnLeft = drag.dockLeft(realScreenWidth),
+                            initialVx = drag.vx,
+                            initialVy = drag.vy,
+                            preserveNormalW = drag.width,
+                            preserveNormalH = drag.height,
+                            preserveNormalX = startLpX,
+                            preserveNormalY = startLpY
                         )
-                        settleDragToStageExit(clamped[0], clamped[1])
+                        DragZone.NONE -> if (inInteractiveStage) settleTopDrag()
                     }
-                    dragging = false
-                    topZone = TOP_ZONE_NONE
                 }
+                MotionEvent.ACTION_CANCEL -> cancelTopDrag()
             }
             true
         }
     }
 
     private fun setupCornerHandleTouch(handle: CornerArcHandleView, isLeft: Boolean) {
-        var zone = ZONE_NONE
-        var activePointerId = MotionEvent.INVALID_POINTER_ID
-        var downRawX = 0f
-        var downRawY = 0f
-        var startW = 0
-        var startH = 0
+        val resize = CornerResize(isLeft, density, statusBarHeightPx, navBarHeightPx)
+        var zone = DragZone.NONE
         var startLpX = 0
         var startLpY = 0
-        var startLeft = 0f
-        var startRight = 0f
-        var startTop = 0f
-        var lastTargetW = 0f
-        var lastTargetH = 0f
-        var lastTargetLeft = 0f
-        var lastTargetTop = 0f
-        val overPullTriggerPx = 24f * density
 
-        fun applyZoneFeedback(newZone: Int) {
+        fun applyZoneFeedback(newZone: DragZone) {
             if (newZone == zone) return
             zone = newZone
-            runCatching { handle.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-            when (zone) {
-                ZONE_MINI -> {
-                    leftCornerHandle.setState(WindowChromeTheme.ARC_MINI, true)
-                    rightCornerHandle.setState(WindowChromeTheme.ARC_MINI, true)
-                    showActionHint("松手切换迷你窗")
-                }
-                ZONE_FULLSCREEN -> {
-                    leftCornerHandle.setState(WindowChromeTheme.ARC_FULLSCREEN, true)
-                    rightCornerHandle.setState(WindowChromeTheme.ARC_FULLSCREEN, true)
-                    showActionHint("松手全屏")
-                }
-                else -> {
-                    leftCornerHandle.setState(
-                        if (isLeft) WindowChromeTheme.ARC_ACTIVE else WindowChromeTheme.ARC_IDLE,
-                        isLeft
-                    )
-                    rightCornerHandle.setState(
-                        if (!isLeft) WindowChromeTheme.ARC_ACTIVE else WindowChromeTheme.ARC_IDLE,
-                        !isLeft
-                    )
-                    hideActionHint()
-                }
-            }
-        }
-
-        fun resetHandleColors() {
-            hideActionHint()
-            leftCornerHandle.setState(WindowChromeTheme.ARC_IDLE, false)
-            rightCornerHandle.setState(WindowChromeTheme.ARC_IDLE, false)
+            controls.showCornerFeedback(zone, isLeft)
         }
 
         fun finishResizeToBounds(finalW: Int, finalH: Int, finalLeft: Float, finalTop: Float, animate: Boolean) {
@@ -1935,195 +1414,93 @@ internal class WindowScene(
                 return
             }
             elasticSnapAnim?.cancel()
-            elasticSnapAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 160L
-                interpolator = OvershootInterpolator(0.85f)
-                addUpdateListener { anim ->
-                    if (!inInteractiveStage) return@addUpdateListener
-                    val f = anim.animatedValue as Float
+            elasticSnapAnim = animateWindowSettle(
+                curve = OvershootInterpolator(0.85f),
+                onFrame = { f ->
+                    if (!inInteractiveStage) return@animateWindowSettle
                     applyStageTransform(
                         lerp(fromLeft, toLeft, f),
                         lerp(fromTop, toTop, f),
                         lerp(fromW, safeW.toFloat(), f),
                         lerp(fromH, safeH.toFloat(), f),
-                        onScreenRadiusPx = cornerRadiusPx
                     )
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    private var cancelled = false
-                    override fun onAnimationCancel(animation: Animator) {
-                        cancelled = true
-                        elasticSnapAnim = null
+                },
+                onRelease = { elasticSnapAnim = null },
+                onFinish = {
+                    if (!isDestroyed && !isClosing && inInteractiveStage) {
+                        exitInteractiveStage(safeW, safeH, toLpX, toLpY, touchable = true)
                     }
-                    override fun onAnimationEnd(animation: Animator) {
-                        elasticSnapAnim = null
-                        if (!cancelled && !isDestroyed && !isClosing && inInteractiveStage) {
-                            exitInteractiveStage(safeW, safeH, toLpX, toLpY, touchable = true)
-                        }
-                    }
-                })
-                start()
-            }
+                },
+            )
+        }
+
+        fun finishInterruptedResize(width: Float, top: Float) {
+            controls.resetCorners()
+            val ratio = contentAspectRatio()
+            resize.limits(realScreenWidth, realScreenHeight, ratio)
+            val w = width.roundToInt().coerceIn(resize.minWidth, resize.maxWidth)
+            val h = (w / ratio).roundToInt().coerceAtMost(resize.maxHeight)
+            finishResizeToBounds(w, h, resize.anchoredLeft(w), top, animate = true)
+            resize.finish()
+            zone = DragZone.NONE
         }
 
         handle.setOnTouchListener { _, event ->
-            if (isFloating || isHidden || isAnimating || isClosing || isExpandingToFullscreen) {
+            if (isMiniWindow || isHidden || isAnimating || isClosing || isExpandingToFullscreen) {
                 return@setOnTouchListener true
             }
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    elasticSnapAnim?.cancel()
-                    elasticSnapAnim = null
                     cancelSpringAnimations()
-                    cancelCoalescedLayout()
                     cancelCardAnimations()
-                    hidePopupMenu()
+                    controls.hidePopupMenu()
                     if (displayId > 0) WindowRuntime.onWindowInteracted(displayId)
 
                     val bounds = getScreenBounds()
-                    startW = bounds.width().coerceAtLeast(2)
-                    startH = bounds.height().coerceAtLeast(2)
-                    startLeft = bounds.left.toFloat()
-                    startRight = bounds.right.toFloat()
-                    startTop = bounds.top.toFloat()
+                    resize.begin(event, bounds)
                     startLpX = (bounds.exactCenterX() - realScreenWidth / 2f).roundToInt()
                     startLpY = (bounds.exactCenterY() - realScreenHeight / 2f).roundToInt()
-                    lastTargetW = startW.toFloat()
-                    lastTargetH = startH.toFloat()
-                    lastTargetLeft = startLeft
-                    lastTargetTop = startTop
-
-                    activePointerId = event.getPointerId(0)
-                    zone = ZONE_NONE
-                    downRawX = event.rawX
-                    downRawY = event.rawY
+                    zone = DragZone.NONE
 
                     enterInteractiveStage(nonTouchable = false)
 
-                    leftCornerHandle.setState(
-                        if (isLeft) WindowChromeTheme.ARC_ACTIVE else WindowChromeTheme.ARC_IDLE,
-                        isLeft
-                    )
-                    rightCornerHandle.setState(
-                        if (!isLeft) WindowChromeTheme.ARC_ACTIVE else WindowChromeTheme.ARC_IDLE,
-                        !isLeft
-                    )
+                    controls.activateCorner(isLeft)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     return@setOnTouchListener true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val ptrIdx = event.findPointerIndex(activePointerId)
-                    if (activePointerId == MotionEvent.INVALID_POINTER_ID || ptrIdx < 0) {
-                        return@setOnTouchListener true
-                    }
-
-                    val dx = event.rawX - downRawX
-                    val dy = event.rawY - downRawY
-                    val outDx = if (isLeft) -dx else dx
-                    val outDy = dy
-
-                    val a = outDx / startW.toFloat().coerceAtLeast(1f)
-                    val b = outDy / startH.toFloat().coerceAtLeast(1f)
-                    val denom = abs(a) + abs(b)
-                    val scaleDelta = if (denom > 1e-5f) (a * abs(a) + b * abs(b)) / denom else 0f
-                    val rawNewW = startW * (1f + scaleDelta)
-
-                    val ratio = contentAspectRatio()
-                    val minW = (minNormalWidth() / 2) * 2
-                    val maxEffectiveW = (min(maxNormalWidth(), (maxNormalHeight() * ratio).roundToInt()) / 2) * 2
-                    val minTop = statusBarHeightPx.toFloat()
-                    val maxBottom = realScreenHeight - navBarHeightPx - 4f * density
-
-                    val visW: Float
-                    val visH: Float
-                    val newZone: Int
-                    when {
-                        rawNewW > maxEffectiveW -> {
-                            val overMax = rawNewW - maxEffectiveW
-                            val elasticCapH = (realScreenHeight - statusBarHeightPx - navBarHeightPx - 8f * density)
-                                .coerceAtLeast(maxNormalHeight().toFloat())
-                            val elasticCapW = min(
-                                realScreenWidth * 0.97f,
-                                elasticCapH * ratio
-                            ).coerceAtLeast(maxEffectiveW.toFloat())
-                            val maxExtraW = (elasticCapW - maxEffectiveW).coerceAtLeast(24f * density)
-                            val dampedExtraW = maxExtraW * (overMax / (overMax + 110f * density))
-                            visW = maxEffectiveW + dampedExtraW
-                            visH = (visW / ratio).coerceAtMost(elasticCapH)
-                            newZone = if (overMax >= overPullTriggerPx ||
-                                (event.rawY >= realScreenHeight - 40f * density && overMax > 6f * density)
-                            ) ZONE_FULLSCREEN else ZONE_NONE
-                        }
-                        rawNewW < minW -> {
-                            val underMin = minW - rawNewW
-                            val shrinkDelta = 0.24f * (underMin / (underMin + 76f * density))
-                            val sc = (1f - shrinkDelta).coerceIn(0.76f, 1f)
-                            visW = minW * sc
-                            visH = (minW / ratio) * sc
-                            newZone = if (underMin >= overPullTriggerPx) ZONE_MINI else ZONE_NONE
-                        }
-                        else -> {
-                            visW = rawNewW
-                            visH = (rawNewW / ratio).coerceAtMost(maxNormalHeight().toFloat())
-                            newZone = ZONE_NONE
-                        }
-                    }
-
-                    val sidePad = 8f * density
-                    val desiredLeft = if (isLeft) startRight - visW else startLeft
-                    val minLeft = min(startLeft, sidePad)
-                    val maxLeft = (max(startRight, realScreenWidth - sidePad) - visW).coerceAtLeast(minLeft)
-                    val visLeft = desiredLeft.coerceIn(minLeft, maxLeft)
-                    var visTop = startTop
-                    if (visTop + visH > maxBottom) {
-                        visTop = (maxBottom - visH).coerceAtLeast(minTop)
-                    }
-
-                    lastTargetW = visW
-                    lastTargetH = visH
-                    lastTargetLeft = visLeft
-                    lastTargetTop = visTop
-                    applyZoneFeedback(newZone)
-                    applyStageTransform(visLeft, visTop, visW, visH, onScreenRadiusPx = cornerRadiusPx)
+                    if (!resize.containsPointer(event)) return@setOnTouchListener true
+                    applyZoneFeedback(resize.update(event, realScreenWidth, realScreenHeight, contentAspectRatio()))
+                    applyStageTransform(resize.left, resize.top, resize.width, resize.height)
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
-                    if (event.getPointerId(event.actionIndex) == activePointerId) {
-                        resetHandleColors()
-                        val ratio = contentAspectRatio()
-                        val minW = (minNormalWidth() / 2) * 2
-                        val maxEffectiveW = (min(maxNormalWidth(), (maxNormalHeight() * ratio).roundToInt()) / 2) * 2
-                        val clampedW = lastTargetW.roundToInt().coerceIn(minW, maxEffectiveW)
-                        val clampedH = (clampedW / ratio).roundToInt().coerceAtMost(maxNormalHeight())
-                        val finalLeft = if (isLeft) startRight - clampedW else startLeft
-                        finishResizeToBounds(clampedW, clampedH, finalLeft, lastTargetTop, animate = true)
-                        activePointerId = MotionEvent.INVALID_POINTER_ID
-                        zone = ZONE_NONE
-                    }
+                    if (resize.pointerLifted(event)) finishInterruptedResize(resize.width, resize.top)
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) return@setOnTouchListener true
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                    if (!resize.active) return@setOnTouchListener true
+                    resize.finish()
 
                     val ratio = contentAspectRatio()
-                    val minW = (minNormalWidth() / 2) * 2
-                    val maxEffectiveW = (min(maxNormalWidth(), (maxNormalHeight() * ratio).roundToInt()) / 2) * 2
-                    val maxEffectiveH = ((((maxEffectiveW / ratio).roundToInt().coerceAtMost(maxNormalHeight())) + 1) / 2) * 2
+                    resize.limits(realScreenWidth, realScreenHeight, ratio)
+                    val minW = resize.minWidth
+                    val maxEffectiveW = resize.maxWidth
+                    val maxEffectiveH = ((((maxEffectiveW / ratio).roundToInt().coerceAtMost(resize.maxHeight)) + 1) / 2) * 2
 
                     when (zone) {
-                        ZONE_MINI -> {
+                        DragZone.MINI -> {
                             val visCenterX = stageVisLeft + stageVisW / 2f
                             enterMiniMode(
                                 dockOnLeft = visCenterX <= realScreenWidth / 2f,
-                                preserveNormalW = startW,
-                                preserveNormalH = startH,
+                                preserveNormalW = resize.startWidth,
+                                preserveNormalH = resize.startHeight,
                                 preserveNormalX = startLpX,
                                 preserveNormalY = startLpY
                             )
                         }
-                        ZONE_FULLSCREEN -> {
-                            resetHandleColors()
+                        DragZone.FULLSCREEN -> {
+                            controls.resetCorners()
                             savedNormalW = maxEffectiveW
                             savedNormalH = maxEffectiveH
                             isExpandingToFullscreen = true
@@ -2131,36 +1508,28 @@ internal class WindowScene(
                             startSurfaceControlledExpand()
                         }
                         else -> {
-                            resetHandleColors()
+                            controls.resetCorners()
                             if (stageVisW > maxEffectiveW) {
-                                val rawToLeft = if (isLeft) startRight - maxEffectiveW else startLeft
+                                val rawToLeft = resize.anchoredLeft(maxEffectiveW)
                                 finishResizeToBounds(maxEffectiveW, maxEffectiveH, rawToLeft, stageVisTop, animate = true)
                             } else if (stageVisW < minW) {
                                 val minH = ((((minW / ratio).roundToInt()) + 1) / 2) * 2
-                                val rawToLeft = if (isLeft) startRight - minW else startLeft
+                                val rawToLeft = resize.anchoredLeft(minW)
                                 finishResizeToBounds(minW, minH, rawToLeft, stageVisTop, animate = true)
                             } else {
                                 val finalW = (stageVisW.roundToInt() / 2) * 2
-                                val finalH = (((finalW / ratio).roundToInt().coerceAtMost(maxNormalHeight())) / 2) * 2
+                                val finalH = (((finalW / ratio).roundToInt().coerceAtMost(resize.maxHeight)) / 2) * 2
                                 finishResizeToBounds(finalW, finalH, stageVisLeft, stageVisTop, animate = false)
                             }
                         }
                     }
-                    zone = ZONE_NONE
+                    zone = DragZone.NONE
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    if (!resize.active) return@setOnTouchListener true
                     elasticSnapAnim?.cancel()
                     elasticSnapAnim = null
-                    resetHandleColors()
-                    val ratio = contentAspectRatio()
-                    val minW = (minNormalWidth() / 2) * 2
-                    val maxEffectiveW = (min(maxNormalWidth(), (maxNormalHeight() * ratio).roundToInt()) / 2) * 2
-                    val clampedW = stageVisW.roundToInt().coerceIn(minW, maxEffectiveW)
-                    val clampedH = (clampedW / ratio).roundToInt().coerceAtMost(maxNormalHeight())
-                    val finalLeft = if (isLeft) startRight - clampedW else startLeft
-                    finishResizeToBounds(clampedW, clampedH, finalLeft, stageVisTop, animate = true)
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
-                    zone = ZONE_NONE
+                    finishInterruptedResize(stageVisW, stageVisTop)
                 }
             }
             true
@@ -2170,11 +1539,10 @@ internal class WindowScene(
     private fun animateAndCloseToBackground(slideDown: Boolean = false) {
         if (isDestroyed || isClosing) return
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
         cancelCardAnimations()
-        borderView.setAccentOverride(null, false)
-        hidePopupMenu(immediate = true)
-        hideActionHint()
+        controls.borderView.setAccentOverride(null, false)
+        controls.hidePopupMenu(immediate = true)
+        controls.hideActionHint()
         enterInteractiveStage(nonTouchable = true)
         isAnimating = true
         WindowRuntime.clearBackFocusIfMatches(displayId)
@@ -2204,7 +1572,6 @@ internal class WindowScene(
                     lerp(fromTop, toTop, f),
                     lerp(fromW, toW, f),
                     lerp(fromH, toH, f),
-                    onScreenRadiusPx = cornerRadiusPx,
                     cardAlpha = lerp(fromAlpha, 0f, f)
                 )
             }
@@ -2219,7 +1586,7 @@ internal class WindowScene(
                     closeAnimator = null
                     isAnimating = false
                     if (!cancelled && !isDestroyed) {
-                        AndroidTasks.closeWindowToBackground(this@WindowScene)
+                        SystemTaskController.closeWindowToBackground(this@WindowScene)
                     }
                 }
             })
@@ -2238,14 +1605,13 @@ internal class WindowScene(
         preserveNormalX: Int = Int.MIN_VALUE,
         preserveNormalY: Int = Int.MIN_VALUE
     ) {
-        if (isDestroyed || isClosing || isFloating || isHidden || isExpandingToFullscreen) return
+        if (isDestroyed || isClosing || isMiniWindow || isHidden || isExpandingToFullscreen) return
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
-        cancelCardAnimations()
+        cancelCardAnimations(keepPendingWide = false)
         isAnimating = false
-        hidePopupMenu(immediate = true)
-        hideActionHint()
-        borderView.setAccentOverride(null, false)
+        controls.hidePopupMenu(immediate = true)
+        controls.hideActionHint()
+        controls.borderView.setAccentOverride(null, false)
 
         val curBounds = getScreenBounds()
         val fromW = curBounds.width().coerceAtLeast(2).toFloat()
@@ -2259,127 +1625,41 @@ internal class WindowScene(
         savedNormalH = if (preserveNormalH > 0) preserveNormalH else curBounds.height().coerceAtLeast(2)
 
         val onLeft = dockOnLeft ?: (startCenterX <= 0f)
-        val preferredY = if (abs(initialVy) > MINI_EDGE_VELOCITY) {
+        val preferredY = if (MiniDrag.flingToEdge(initialVy)) {
             if (initialVy < 0) miniTopY() else miniBottomY()
         } else {
             clampMiniY(startCenterY.roundToInt())
         }
         val target = resolveMiniSlot(onLeft, preferredY)
-        lastMiniLocation = target.copyOf()
+        miniPosition = target.copyOf()
 
-        isFloating = true
-        WindowRuntime.clearBackFocusIfMatches(displayId)
+        isMiniWindow = true
+        val motion = MiniTransition(fromW, fromH, miniWidth, miniHeight, target)
+        miniTransition = motion
+        WindowRuntime.clearBackFocusIfMatches(displayId, transitioning = true)
+        updatePresentation()
+        if (FrameRateController.hasActiveOverrides) FrameRateController.reconcile()
         textureView.setOnTouchListener(miniTouchListener)
 
-        // Fade normal chrome quickly during morph
-        topPill.animate().cancel()
-        leftCornerHandle.animate().cancel()
-        rightCornerHandle.animate().cancel()
-        topPill.animate().setStartDelay(0L).alpha(0f).setDuration(90L).withEndAction {
-            if (isFloating) {
-                topPill.visibility = View.GONE
-                topPill.alpha = 1f
-            }
-        }.start()
-        leftCornerHandle.animate().setStartDelay(0L).alpha(0f).setDuration(90L).withEndAction {
-            if (isFloating) {
-                leftCornerHandle.visibility = View.GONE
-                leftCornerHandle.alpha = 1f
-            }
-        }.start()
-        rightCornerHandle.animate().setStartDelay(0L).alpha(0f).setDuration(90L).withEndAction {
-            if (isFloating) {
-                rightCornerHandle.visibility = View.GONE
-                rightCornerHandle.alpha = 1f
-            }
-        }.start()
-
-        val startVisRadius = cornerRadiusPx
-        val compactRadius = WindowChromeTheme.CORNER_RADIUS_COMPACT_DP * density
-        val endW = hangUpViewWidth.toFloat()
-        val endH = hangUpViewHeight.toFloat()
+        controls.fadeHandlesForMini { isMiniWindow }
 
         applyDimPolicy(updateNow = false)
         enterInteractiveStage(nonTouchable = true)
-
-        var curW = fromW
-        var curH = fromH
-        var curRadius = startVisRadius
-        var curCx = startCenterX
-        var curCy = startCenterY
-        activeMiniSpringSettled = false
-        activeMiniMorphSettled = false
-
-        fun updateMiniStage() {
-            if (!inInteractiveStage || isDestroyed || !isFloating || isHidden) return
-            val left = realScreenWidth / 2f + curCx - curW / 2f
-            val top = realScreenHeight / 2f + curCy - curH / 2f
-            applyStageTransform(left, top, curW, curH, onScreenRadiusPx = curRadius, cardAlpha = 1f)
-        }
-
-        fun maybeFinishMiniStage() {
-            if (!activeMiniSpringSettled || !activeMiniMorphSettled) return
-            if (isDestroyed || !isFloating || isHidden) return
-            applyMiniChromeLayout()
-            exitInteractiveStage(hangUpViewWidth, hangUpViewHeight, target[0], target[1], touchable = true)
-            lastMiniLocation = target.copyOf()
-            textureView.invalidate()
-        }
-
-        miniMorphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240L
-            interpolator = EXPAND_INTERPOLATOR
-            addUpdateListener { anim ->
-                val f = anim.animatedValue as Float
-                curW = lerp(fromW, endW, f)
-                curH = lerp(fromH, endH, f)
-                curRadius = lerp(startVisRadius, compactRadius, f)
-                updateMiniStage()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) {
-                    cancelled = true
-                    miniMorphAnimator = null
-                    activeMiniMorphSettled = true
-                }
-                override fun onAnimationEnd(animation: Animator) {
-                    miniMorphAnimator = null
-                    if (cancelled) return
-                    curW = endW
-                    curH = endH
-                    curRadius = compactRadius
-                    activeMiniMorphSettled = true
-                    maybeFinishMiniStage()
-                }
-            })
-            start()
-        }
-
-        springAnim = SpringAnimator(
-            stiffness = 250f,
-            dampingRatio = 0.82f,
-            onUpdate = { sx, sy ->
-                curCx = sx
-                curCy = sy
-                updateMiniStage()
-            },
-            onEnd = {
-                springAnim = null
-                curCx = target[0].toFloat()
-                curCy = target[1].toFloat()
-                activeMiniSpringSettled = true
-                maybeFinishMiniStage()
-            }
-        ).also {
-            it.start(startCenterX, target[0].toFloat(), initialVx * 0.35f, startCenterY, target[1].toFloat(), initialVy * 0.25f)
-        }
+        motion.start(startCenterX, startCenterY, initialVx * 0.35f, initialVy * 0.25f)
     }
 
     fun restoreToNormalView(overrideAnchorX: Int = -1, overrideAnchorY: Int = -1) {
         if (isDestroyed || isClosing) return
 
         val wasHidden = isHidden
+        if (!wasHidden && !isMiniWindow) {
+            if (overrideAnchorX >= 0 && overrideAnchorY >= 0) {
+                miniTransition?.finish()
+                moveToAnchor(overrideAnchorX, overrideAnchorY)
+            }
+            WindowRuntime.onWindowInteracted(displayId)
+            return
+        }
         val curBounds = getScreenBounds()
         val liveFromLeft = curBounds.left.toFloat()
         val liveFromTop = curBounds.top.toFloat()
@@ -2387,7 +1667,6 @@ internal class WindowScene(
         val liveFromH = curBounds.height().coerceAtLeast(2).toFloat()
 
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
         cancelCardAnimations()
 
         val fromW: Float
@@ -2395,21 +1674,14 @@ internal class WindowScene(
         val fromCx: Float
         val fromCy: Float
         if (wasHidden) {
-            HiddenDock.unregisterHiddenWindow(this, animateRetract = true)
+            HiddenDockController.unregisterHiddenWindow(this, animateRetract = true)
             isHidden = false
             rootView.visibility = View.VISIBLE
-            fromW = hangUpViewWidth * 0.55f
-            fromH = hangUpViewHeight * 0.55f
-            fromCx = ((realScreenWidth - hangUpViewWidth * 0.45f) / 2f) * if (hangUpPosition[0]) -1f else 1f
+            fromW = miniWidth * 0.55f
+            fromH = miniHeight * 0.55f
+            fromCx = ((realScreenWidth - miniWidth * 0.45f) / 2f) * if (miniDockPosition.onLeft) -1f else 1f
             fromCy = if (inInteractiveStage) (liveFromTop + liveFromH / 2f - realScreenHeight / 2f) else windowLayoutParams.y.toFloat()
         } else {
-            if (!isFloating) {
-                if (overrideAnchorX >= 0 && overrideAnchorY >= 0) {
-                    moveToAnchor(overrideAnchorX, overrideAnchorY)
-                }
-                WindowRuntime.onWindowInteracted(displayId)
-                return
-            }
             fromW = liveFromW
             fromH = liveFromH
             fromCx = liveFromLeft + liveFromW / 2f - realScreenWidth / 2f
@@ -2419,30 +1691,26 @@ internal class WindowScene(
         val endW = (savedNormalW.takeIf { it > 0 } ?: normalWidth).coerceAtLeast(2)
         val endH = (savedNormalH.takeIf { it > 0 } ?: normalHeight).coerceAtLeast(2)
         val targetPos = if (overrideAnchorX >= 0 && overrideAnchorY >= 0) {
-            clampInitialAnchorLp(overrideAnchorX, overrideAnchorY, endW, endH)
+            viewport.clampLaunchAnchor(overrideAnchorX, overrideAnchorY, endW, endH)
         } else {
             val savedCenterX = (realScreenWidth / 2f + savedNormalX).roundToInt()
             val savedCenterY = (realScreenHeight / 2f + savedNormalY).roundToInt()
-            clampInitialAnchorLp(savedCenterX, savedCenterY, endW, endH)
+            viewport.clampLaunchAnchor(savedCenterX, savedCenterY, endW, endH)
         }
 
-        isFloating = false
+        isMiniWindow = false
+        WindowRuntime.onWindowInteracted(displayId, restoring = true)
+        updatePresentation()
         normalWidth = endW
         normalHeight = endH
         savedNormalX = targetPos[0]
         savedNormalY = targetPos[1]
 
-        applyNormalChromeLayout()
-        updateTopPillWidth(endW)
-        topPill.alpha = 0f
-        leftCornerHandle.alpha = 0f
-        rightCornerHandle.alpha = 0f
+        applyControlMode(endW)
+        controls.setHandleAlpha(0f)
         attachNormalTouchHandlers()
         fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
         applyDimPolicy(updateNow = false)
-
-        val compactRadius = WindowChromeTheme.CORNER_RADIUS_COMPACT_DP * density
-        val targetNormalRadius = computeEffectiveCornerRadius()
 
         // Switch rootView to fullscreen GPU stage laid out at endW x endH in ONE updateViewLayout.
         inInteractiveStage = true
@@ -2457,7 +1725,7 @@ internal class WindowScene(
         cardContainer.pivotY = 0f
         val startLeft = realScreenWidth / 2f + fromCx - fromW / 2f
         val startTop = realScreenHeight / 2f + fromCy - fromH / 2f
-        applyStageTransform(startLeft, startTop, fromW, fromH, onScreenRadiusPx = compactRadius, cardAlpha = 1f)
+        applyStageTransform(startLeft, startTop, fromW, fromH, cardAlpha = 1f)
 
         windowLayoutParams.flags = windowLayoutParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         windowLayoutParams.width = realScreenWidth
@@ -2466,105 +1734,53 @@ internal class WindowScene(
         windowLayoutParams.y = 0
         safeUpdateLayout(rootView, windowLayoutParams)
         textureView.invalidate()
-        WindowRuntime.onWindowInteracted(displayId)
 
-        topPill.animate().cancel()
-        leftCornerHandle.animate().cancel()
-        rightCornerHandle.animate().cancel()
-        topPill.animate().setStartDelay(70L).alpha(1f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
-        leftCornerHandle.animate().setStartDelay(70L).alpha(1f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
-        rightCornerHandle.animate().setStartDelay(70L).alpha(1f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
+        controls.revealHandles(delay = 70L, duration = 140L)
 
-        var curW = fromW
-        var curH = fromH
-        var curRadius = compactRadius
-        var curCx = fromCx
-        var curCy = fromCy
-        activeMiniSpringSettled = false
-        activeMiniMorphSettled = false
+        val motion = MiniTransition(fromW, fromH, endW, endH, targetPos)
+        miniTransition = motion
+        motion.start(fromCx, fromCy, 0f, 0f)
+    }
 
-        fun updateRestoreStage() {
-            if (!inInteractiveStage || isDestroyed || isFloating || isHidden) return
-            val left = realScreenWidth / 2f + curCx - curW / 2f
-            val top = realScreenHeight / 2f + curCy - curH / 2f
-            applyStageTransform(left, top, curW, curH, onScreenRadiusPx = curRadius, cardAlpha = 1f)
+    private inner class MiniTransition(
+        fromW: Float, fromH: Float, endW: Int, endH: Int, target: IntArray,
+    ) : MiniWindowMotion(rootView, isMiniWindow, fromW, fromH, endW, endH, target, EXPAND_INTERPOLATOR) {
+        override val canDraw get() = inInteractiveStage && active && !isHidden && miniTransition === this
+
+        override fun render(cx: Float, cy: Float, w: Float, h: Float) {
+            applyStageTransform(realScreenWidth / 2f + cx - w / 2f,
+                realScreenHeight / 2f + cy - h / 2f, w, h, cardAlpha = 1f)
         }
 
-        fun maybeFinishRestoreStage() {
-            if (!activeMiniSpringSettled || !activeMiniMorphSettled) return
-            if (isDestroyed || isClosing || isFloating || isHidden) return
-            exitInteractiveStage(endW, endH, targetPos[0], targetPos[1], touchable = true)
+        override fun finish(settle: Boolean) {
+            if (miniTransition !== this) return
+            miniTransition = null
+            stop()
+            if (!settle || !active || isHidden || isMiniWindow != shrinking) return
+            if (shrinking) applyControlMode()
+            exitInteractiveStage(if (shrinking) miniWidth else endW,
+                if (shrinking) miniHeight else endH, target[0], target[1])
+            if (shrinking) {
+                updatePresentation()
+                FrameRateController.reconcile()
+            }
             textureView.invalidate()
-        }
-
-        miniMorphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240L
-            interpolator = EXPAND_INTERPOLATOR
-            addUpdateListener { anim ->
-                val f = anim.animatedValue as Float
-                curW = lerp(fromW, endW.toFloat(), f)
-                curH = lerp(fromH, endH.toFloat(), f)
-                curRadius = lerp(compactRadius, targetNormalRadius, f)
-                updateRestoreStage()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) {
-                    cancelled = true
-                    miniMorphAnimator = null
-                    activeMiniMorphSettled = true
-                }
-                override fun onAnimationEnd(animation: Animator) {
-                    miniMorphAnimator = null
-                    if (cancelled) return
-                    curW = endW.toFloat()
-                    curH = endH.toFloat()
-                    curRadius = targetNormalRadius
-                    activeMiniMorphSettled = true
-                    maybeFinishRestoreStage()
-                }
-            })
-            start()
-        }
-
-        springAnim = SpringAnimator(
-            stiffness = 260f,
-            dampingRatio = 0.82f,
-            onUpdate = { sx, sy ->
-                curCx = sx
-                curCy = sy
-                updateRestoreStage()
-            },
-            onEnd = {
-                springAnim = null
-                curCx = targetPos[0].toFloat()
-                curCy = targetPos[1].toFloat()
-                activeMiniSpringSettled = true
-                maybeFinishRestoreStage()
-            }
-        ).also {
-            it.start(fromCx, targetPos[0].toFloat(), 0f, fromCy, targetPos[1].toFloat(), 0f)
         }
     }
 
     private fun miniEdgeX(onLeft: Boolean): Int {
-        return if (onLeft) (realScreenWidth - hangUpViewWidth - miniScreenPaddingX) / -2
-        else (realScreenWidth - hangUpViewWidth - miniScreenPaddingX) / 2
+        return if (onLeft) (realScreenWidth - miniWidth - miniScreenPaddingX) / -2
+        else (realScreenWidth - miniWidth - miniScreenPaddingX) / 2
     }
 
-    private fun miniTopY(): Int = (hangUpViewHeight - realScreenHeight + miniScreenPaddingY) / 2
-    private fun miniBottomY(): Int = (realScreenHeight - hangUpViewHeight - miniScreenPaddingY) / 2
+    private fun miniTopY(): Int = (miniHeight - realScreenHeight + miniScreenPaddingY) / 2
+    private fun miniBottomY(): Int = (realScreenHeight - miniHeight - miniScreenPaddingY) / 2
 
     private fun clampMiniY(targetY: Int): Int {
         val t = miniTopY()
         val b = miniBottomY()
         return targetY.coerceIn(min(t, b), max(t, b))
     }
-
-    private fun genFloatViewLocation(): IntArray = intArrayOf(
-        miniEdgeX(hangUpPosition[0]),
-        if (hangUpPosition[1]) miniTopY() else miniBottomY()
-    )
 
     private fun normalizeMiniLocation(location: IntArray): IntArray {
         val minX = miniEdgeX(true)
@@ -2575,18 +1791,12 @@ internal class WindowScene(
         )
     }
 
-    private fun isPastEdgeTuckZone(lpX: Int): Boolean {
-        val tuckedEdgeDist = (realScreenWidth - hangUpViewWidth * 0.62f) / 2f
-        return abs(lpX.toFloat()) >= tuckedEdgeDist
-    }
-
     private fun slideUpAndClose() {
         if (isDestroyed || isClosing || isAnimating) return
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
         cancelCardAnimations()
-        hidePopupMenu(immediate = true)
-        hideActionHint()
+        controls.hidePopupMenu(immediate = true)
+        controls.hideActionHint()
         applyDimPolicy(updateNow = false, forceDisable = true)
         enterInteractiveStage(nonTouchable = true)
         isAnimating = true
@@ -2607,7 +1817,6 @@ internal class WindowScene(
                     lerp(fromTop, targetTop, f),
                     fromW,
                     fromH,
-                    onScreenRadiusPx = cornerRadiusPx,
                     cardAlpha = lerp(fromAlpha, 0f, f)
                 )
             }
@@ -2622,7 +1831,7 @@ internal class WindowScene(
                     closeAnimator = null
                     isAnimating = false
                     if (!cancelled && !isDestroyed) {
-                        AndroidTasks.closeWindowToBackground(this@WindowScene)
+                        SystemTaskController.closeWindowToBackground(this@WindowScene)
                     }
                 }
             })
@@ -2631,16 +1840,23 @@ internal class WindowScene(
     }
 
     private val miniTouchListener = object : View.OnTouchListener {
-        private var downRawX = 0f
-        private var downRawY = 0f
+        private val drag = MiniDrag(context)
         private var startLeft = 0f
         private var startTop = 0f
         private var curLpX = 0
         private var curLpY = 0
-        private var isMoved = false
         private var tuckedPreview = false
-        private var activePointerId = MotionEvent.INVALID_POINTER_ID
-        private var velocityTracker: VelocityTracker? = null
+
+        private fun cancelMiniDrag() {
+            // The down event may have interrupted a previous docking spring.
+            if (drag.active && inInteractiveStage) {
+                val dest = resolveMiniSlot(curLpX <= 0, clampMiniY(curLpY))
+                exitInteractiveStage(miniWidth, miniHeight, dest[0], dest[1], touchable = true)
+                miniPosition = dest
+            }
+            drag.cancel()
+            tuckedPreview = false
+        }
 
         override fun onTouch(v: View?, event: MotionEvent): Boolean {
             if (isDestroyed || isClosing || isHidden) return true
@@ -2648,44 +1864,29 @@ internal class WindowScene(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     cancelSpringAnimations()
-                    cancelCoalescedLayout()
                     cancelCardAnimations()
                     cardContainer.alpha = 1f
                     WindowRuntime.onWindowInteracted(displayId)
-                    activePointerId = event.getPointerId(0)
-                    velocityTracker?.recycle()
-                    velocityTracker = VelocityTracker.obtain()
-                    trackRawMovement(velocityTracker, event)
+                    drag.begin(event)
                     val curBounds = getScreenBounds()
                     startLeft = curBounds.left.toFloat()
                     startTop = curBounds.top.toFloat()
                     curLpX = (curBounds.exactCenterX() - realScreenWidth / 2f).roundToInt()
                     curLpY = (curBounds.exactCenterY() - realScreenHeight / 2f).roundToInt()
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    isMoved = false
                     tuckedPreview = false
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (activePointerId == MotionEvent.INVALID_POINTER_ID ||
-                        event.findPointerIndex(activePointerId) < 0
-                    ) return true
-                    trackRawMovement(velocityTracker, event)
-                    val dx = event.rawX - downRawX
-                    val dy = event.rawY - downRawY
-                    if (!isMoved && hypot(dx, dy) >= touchSlop) {
-                        isMoved = true
-                        enterInteractiveStage(nonTouchable = false)
-                    }
-                    if (isMoved) {
-                        val left = startLeft + dx
-                        val top = startTop + dy
-                        curLpX = (left + hangUpViewWidth / 2f - realScreenWidth / 2f).roundToInt()
-                        curLpY = (top + hangUpViewHeight / 2f - realScreenHeight / 2f).roundToInt()
-                        val inTuck = isPastEdgeTuckZone(curLpX)
+                    if (!drag.containsPointer(event)) return true
+                    if (drag.move(event)) enterInteractiveStage(nonTouchable = false)
+                    if (drag.dragging) {
+                        val left = startLeft + drag.dx
+                        val top = startTop + drag.dy
+                        curLpX = (left + miniWidth / 2f - realScreenWidth / 2f).roundToInt()
+                        curLpY = (top + miniHeight / 2f - realScreenHeight / 2f).roundToInt()
+                        val inTuck = drag.pastEdge(curLpX, realScreenWidth, miniWidth)
                         if (inTuck != tuckedPreview) {
                             tuckedPreview = inTuck
                             runCatching { rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
@@ -2693,69 +1894,40 @@ internal class WindowScene(
                         applyStageTransform(
                             left,
                             top,
-                            hangUpViewWidth.toFloat(),
-                            hangUpViewHeight.toFloat(),
-                            onScreenRadiusPx = cornerRadiusPx,
+                            miniWidth.toFloat(),
+                            miniHeight.toFloat(),
                             cardAlpha = if (tuckedPreview) 0.72f else 1f
                         )
                     }
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
-                    if (event.getPointerId(event.actionIndex) == activePointerId) {
-                        velocityTracker?.recycle()
-                        velocityTracker = null
-                        activePointerId = MotionEvent.INVALID_POINTER_ID
-                        if (isMoved && inInteractiveStage) {
-                            val dest = resolveMiniSlot(curLpX <= 0, clampMiniY(curLpY))
-                            exitInteractiveStage(hangUpViewWidth, hangUpViewHeight, dest[0], dest[1], touchable = true)
-                            lastMiniLocation = dest
-                        }
-                        isMoved = false
-                        tuckedPreview = false
-                    }
+                    if (drag.pointerLifted(event)) cancelMiniDrag()
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) return true
-                    trackRawMovement(velocityTracker, event)
-                    velocityTracker?.computeCurrentVelocity(
-                        1000,
-                        ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
-                    )
-                    val vx = velocityTracker?.xVelocity ?: 0f
-                    val vy = velocityTracker?.yVelocity ?: 0f
-                    velocityTracker?.recycle()
-                    velocityTracker = null
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                    if (!drag.active) return true
+                    val moved = drag.finish(event)
                     cancelCardAnimations()
 
-                    if (!isMoved) {
+                    if (!moved) {
                         cardContainer.alpha = 1f
                         restoreToNormalView()
                         return true
                     }
-
-                    // Drag mini window to top 10% -> keep-alive background close
-                    if (event.rawY <= realScreenHeight * 0.10f) {
+                    if (drag.close(event.rawY, realScreenHeight)) {
                         slideUpAndClose()
-                        isMoved = false
                         tuckedPreview = false
                         return true
                     }
 
-                    val targetY = when {
-                        abs(vy) > MINI_EDGE_VELOCITY -> if (vy < 0) miniTopY() else miniBottomY()
-                        else -> clampMiniY(curLpY)
-                    }
-                    val outwardLeft = (curLpX < 0 && vx < -EDGE_HIDE_FLING_VELOCITY)
-                    val outwardRight = (curLpX > 0 && vx > EDGE_HIDE_FLING_VELOCITY)
-                    val shouldHide = tuckedPreview || isPastEdgeTuckZone(curLpX) || outwardLeft || outwardRight
-
-                    if (shouldHide) {
-                        val onLeft = if (outwardLeft) true else if (outwardRight) false else curLpX <= 0
-                        collapseToHidden(onLeft = onLeft, targetY = targetY)
+                    val vx = drag.vx
+                    val vy = drag.vy
+                    val targetY = if (MiniDrag.flingToEdge(vy)) {
+                        if (vy < 0) miniTopY() else miniBottomY()
+                    } else clampMiniY(curLpY)
+                    if (tuckedPreview || drag.pastEdge(curLpX, realScreenWidth, miniWidth) || drag.flungOut(curLpX)) {
+                        collapseToHidden(onLeft = curLpX <= 0, targetY = targetY)
                     } else {
-                        val preferLeft = if (abs(vx) > MINI_EDGE_VELOCITY) vx < 0 else curLpX <= 0
-                        val dest = resolveMiniSlot(preferLeft, targetY)
+                        val dest = resolveMiniSlot(drag.dockLeft(curLpX), targetY)
                         val targetX = dest[0]
                         val resolvedY = dest[1]
                         val startCx = curLpX.toFloat()
@@ -2764,20 +1936,19 @@ internal class WindowScene(
                         springAnim = SpringAnimator(
                             onUpdate = { sx, sy ->
                                 if (!inInteractiveStage) return@SpringAnimator
-                                val left = realScreenWidth / 2f + sx - hangUpViewWidth / 2f
-                                val top = realScreenHeight / 2f + sy - hangUpViewHeight / 2f
+                                val left = realScreenWidth / 2f + sx - miniWidth / 2f
+                                val top = realScreenHeight / 2f + sy - miniHeight / 2f
                                 applyStageTransform(
                                     left, top,
-                                    hangUpViewWidth.toFloat(), hangUpViewHeight.toFloat(),
-                                    onScreenRadiusPx = cornerRadiusPx,
+                                    miniWidth.toFloat(), miniHeight.toFloat(),
                                     cardAlpha = 1f
                                 )
                             },
                             onEnd = {
                                 springAnim = null
-                                if (!isDestroyed && !isClosing && isFloating && !isHidden && inInteractiveStage) {
-                                    exitInteractiveStage(hangUpViewWidth, hangUpViewHeight, targetX, resolvedY, touchable = true)
-                                    lastMiniLocation = dest
+                                if (!isDestroyed && !isClosing && isMiniWindow && !isHidden && inInteractiveStage) {
+                                    exitInteractiveStage(miniWidth, miniHeight, targetX, resolvedY, touchable = true)
+                                    miniPosition = dest
                                 }
                             }
                         ).also {
@@ -2785,31 +1956,22 @@ internal class WindowScene(
                             it.start(startCx, targetX.toFloat(), vx, startCy, resolvedY.toFloat(), vy)
                         }
                     }
-                    isMoved = false
                     tuckedPreview = false
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    velocityTracker?.recycle()
-                    velocityTracker = null
-                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     cancelCardAnimations()
-                    if (isMoved && inInteractiveStage) {
-                        val dest = resolveMiniSlot(curLpX <= 0, clampMiniY(curLpY))
-                        exitInteractiveStage(hangUpViewWidth, hangUpViewHeight, dest[0], dest[1], touchable = true)
-                        lastMiniLocation = dest
-                    }
-                    isMoved = false
-                    tuckedPreview = false
+                    cancelMiniDrag()
                 }
             }
             return true
         }
 
         private fun collapseToHidden(onLeft: Boolean, targetY: Int) {
-            hangUpPosition[0] = onLeft
-            hangUpPosition[1] = targetY <= 0
-            lastMiniLocation = intArrayOf(miniEdgeX(onLeft), targetY)
+            miniDockPosition.onLeft = onLeft
+            miniDockPosition.atTop = targetY <= 0
+            miniPosition = intArrayOf(miniEdgeX(onLeft), targetY)
             isHidden = true
+            FrameRateController.reconcile()
 
             applyDimPolicy(updateNow = false)
             enterInteractiveStage(nonTouchable = true)
@@ -2834,7 +1996,6 @@ internal class WindowScene(
                         lerp(fromTop, toTop, f),
                         lerp(fromW, toW, f),
                         lerp(fromH, toH, f),
-                        onScreenRadiusPx = cornerRadiusPx,
                         cardAlpha = lerp(fromAlpha, 0f, f)
                     )
                 }
@@ -2846,16 +2007,7 @@ internal class WindowScene(
                     }
                     override fun onAnimationEnd(animation: Animator) {
                         closeAnimator = null
-                        if (!cancelled && isHidden && !isDestroyed) {
-                            rootView.visibility = View.INVISIBLE
-                            exitInteractiveStage(
-                                hangUpViewWidth,
-                                hangUpViewHeight,
-                                miniEdgeX(onLeft),
-                                targetY,
-                                touchable = false
-                            )
-                        }
+                        if (!cancelled) finishHiding()
                     }
                 })
                 start()
@@ -2865,12 +2017,20 @@ internal class WindowScene(
             pendingHiddenCapsuleRunnable = Runnable {
                 pendingHiddenCapsuleRunnable = null
                 if (isHidden && !isDestroyed && !isClosing) {
-                    HiddenDock.registerHiddenWindow(this@WindowScene, onRight = !onLeft, targetY = targetY)
+                    HiddenDockController.registerHiddenWindow(this@WindowScene, onRight = !onLeft, targetY = targetY)
                 }
             }.also {
                 mainHandler.postDelayed(it, 80L)
             }
         }
+    }
+
+    private fun finishHiding() {
+        if (!isHidden || !active || rootView.visibility != View.VISIBLE) return
+        rootView.visibility = View.INVISIBLE
+        updatePresentation()
+        exitInteractiveStage(miniWidth, miniHeight,
+            miniPosition[0], miniPosition[1], touchable = false)
     }
 
     // Orientation rotation
@@ -2885,7 +2045,7 @@ internal class WindowScene(
     }
 
     fun setVirtualDisplayRotation(rotation: Int) {
-        if (isDestroyed || isClosing || config.manualRotation) return
+        if (!active || isExpandingToFullscreen || config.manualRotation) return
         val target = when (rotation) {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
@@ -2899,153 +2059,211 @@ internal class WindowScene(
         }
         if (target != virtualDisplayRotation) {
             virtualDisplayRotation = target
-            mainHandler.post { onFreeFormRotationChanged() }
+            mainHandler.removeCallbacks(applyRequestedTurn)
+            mainHandler.post(applyRequestedTurn)
         }
     }
 
+    private var rotationTransition: WindowRotationTransition? = null
+    private val applyRequestedTurn = Runnable { onFreeFormRotationChanged() }
+
     private fun onFreeFormRotationChanged() {
-        if (isDestroyed || isClosing || isExpandingToFullscreen) return
-        cancelSpringAnimations(finalizeMiniLayout = true)
-        cancelCoalescedLayout()
-        hidePopupMenu(immediate = true)
-        cancelCardAnimations()
-        val curBounds = getScreenBounds()
-        val oldW = curBounds.width().coerceAtLeast(1)
-        val oldH = curBounds.height().coerceAtLeast(1)
-        if (inInteractiveStage) {
-            val lpX = (curBounds.exactCenterX() - realScreenWidth / 2f).roundToInt()
-            val lpY = (curBounds.exactCenterY() - realScreenHeight / 2f).roundToInt()
-            exitInteractiveStage(oldW, oldH, lpX, lpY, touchable = !isHidden)
-        }
+        if (!active || isExpandingToFullscreen || rotationTransition != null || turningSwipeHome != null) return
+        // The active gesture will resume the latest orientation when it releases its bounds.
+        if (inInteractiveStage) return
         session.cancelCapture()
-        if (isFloating || isHidden || !textureView.isAvailable) {
-            applyRotation(oldW, oldH)
+        val wide = virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
+        if (wide == (displayWidth > displayHeight)) return
+        cancelSpringAnimations()
+        controls.hidePopupMenu(immediate = true)
+        cancelCardAnimations()
+        val from = getScreenBounds()
+        if (!firstFrame.live || isHidden || !textureView.isAvailable ||
+            DisplayChangeObserver.screenOff || !ValueAnimator.areAnimatorsEnabled()
+        ) {
+            applyRotation(from, null, animate = false)
             return
         }
-        session.capture(oldW, oldH) { frame ->
-            if (!active || isExpandingToFullscreen) {
+        session.capture(from.width(), from.height()) { frame ->
+            if (!active || isExpandingToFullscreen || isHidden || inInteractiveStage ||
+                wide != (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE)
+            ) {
                 frame?.recycle()
                 return@capture
             }
-            if (frame != null && !isFloating && !isHidden) {
-                snapshotBridgeView.animate().cancel()
-                snapshotBridgeView.aspectRatio = oldW.toFloat() / oldH
-                snapshotBridgeView.setSnapshot(frame, recycleOnClear = true)
-            } else frame?.recycle()
-            applyRotation(oldW, oldH)
+            applyRotation(from, frame, animate = true)
         }
     }
 
-    private fun applyRotation(oldW: Int, oldH: Int) {
-        val longSide = max(displayWidth, displayHeight)
-        val shortSide = min(displayWidth, displayHeight)
-        if (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_PORTRAIT) {
-            displayWidth = shortSide
-            displayHeight = longSide
-        } else {
-            displayWidth = longSide
-            displayHeight = shortSide
-        }
-        initMiniSize()
-        computeInitialNormalSize()
-        val clampedSaved = clampNormalLp(savedNormalX, savedNormalY, normalWidth, normalHeight)
-        savedNormalW = normalWidth
-        savedNormalH = normalHeight
-        savedNormalX = clampedSaved[0]
-        savedNormalY = clampedSaved[1]
-        session.resize(displayWidth, displayHeight, displayDpi)
+    private fun applyRotation(from: Rect, frame: Bitmap?, animate: Boolean) {
+        val oldWidth = displayWidth
+        displayWidth = displayHeight
+        displayHeight = oldWidth
+        centeredPreview = false
         fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
             ?: textureView.surfaceTexture?.setDefaultBufferSize(displayWidth, displayHeight)
-
-        if (isFloating || isHidden) {
-            cornerRadiusPx = WindowChromeTheme.CORNER_RADIUS_COMPACT_DP * density
-            outlineRadiusPx = cornerRadiusPx
-            cardContainer.invalidateOutline()
-            val norm = normalizeMiniLocation(getMiniLocation())
-            val target = if (isHidden) norm else resolveMiniSlot(hangUpPosition[0], norm[1])
-            lastMiniLocation = target.copyOf()
-            windowLayoutParams.width = hangUpViewWidth
-            windowLayoutParams.height = hangUpViewHeight
-            windowLayoutParams.x = target[0]
-            windowLayoutParams.y = target[1]
-            safeUpdateLayout(rootView, windowLayoutParams)
-        } else {
-            cornerRadiusPx = computeEffectiveCornerRadius()
-            leftCornerHandle.setCornerRadiusPx(cornerRadiusPx)
-            rightCornerHandle.setCornerRadiusPx(cornerRadiusPx)
-            updateTopPillWidth(normalWidth)
-            updateChromeStyle()
-            val clamped = clampNormalLp(windowLayoutParams.x, windowLayoutParams.y, normalWidth, normalHeight)
-            windowLayoutParams.width = normalWidth
-            windowLayoutParams.height = normalHeight
-            windowLayoutParams.x = clamped[0]
-            windowLayoutParams.y = clamped[1]
-            savedNormalW = normalWidth
-            savedNormalH = normalHeight
-            savedNormalX = clamped[0]
-            savedNormalY = clamped[1]
-            safeUpdateLayout(rootView, windowLayoutParams)
-
-            cancelCardAnimations()
-            cardContainer.pivotX = normalWidth / 2f
-            cardContainer.pivotY = normalHeight / 2f
-            cardContainer.scaleX = (oldW.toFloat() / normalWidth.coerceAtLeast(1)).coerceIn(0.65f, 1.35f)
-            cardContainer.scaleY = (oldH.toFloat() / normalHeight.coerceAtLeast(1)).coerceIn(0.65f, 1.35f)
-            cardContainer.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(230L)
-                .setInterpolator(EXPAND_INTERPOLATOR)
-                .start()
-            fadeOutSnapshotBridge(150L)
+        session.resize(displayWidth, displayHeight, displayDpi)
+        initMiniSize()
+        computeInitialNormalSize()
+        val target = positionAfterTurn(from.centerX(), from.centerY())
+        if (!animate || !rootView.isAttachedToWindow) {
+            frame?.recycle()
+            placeAfterTurn(target)
+            return
         }
+
+        clearExpandFreezeLayer()
+        if (frame != null) {
+            snapshotBridgeView.aspectRatio = frame.width.toFloat() / frame.height
+            snapshotBridgeView.setSnapshot(frame, recycleOnClear = true)
+        }
+        isAnimating = true
+        enterInteractiveStage(nonTouchable = true)
+        val w = if (isMiniWindow) miniWidth else normalWidth
+        val h = if (isMiniWindow) miniHeight else normalHeight
+        val left = (realScreenWidth - w) / 2 + target[0]
+        val top = (realScreenHeight - h) / 2 + target[1]
+        val to = Rect(left, top, left + w, top + h)
+        val turn = WindowRotationTransition(
+            cardContainer, textureView, if (frame == null) null else snapshotBridgeView,
+            from, to, cornerFraction, ::updateTurningBounds,
+        ) {
+            rotationTransition = null
+            isAnimating = false
+            clearExpandFreezeLayer()
+            controls.finishRotation()
+            if (active) {
+                exitInteractiveStage(w, h, target[0], target[1], touchable = !isHidden)
+            }
+        }
+        rotationTransition = turn
+        stageBaseW = turn.width
+        stageBaseH = turn.height
+        cardContainer.layoutParams = FrameLayout.LayoutParams(turn.width, turn.height, Gravity.TOP or physicalLeftGravity())
+        cardContainer.scaleX = 1f
+        cardContainer.scaleY = 1f
+        cardContainer.alpha = 1f
+        controls.borderView.alpha = 0f
+        turn.play()
+    }
+
+    private fun updateTurningBounds(w: Int, h: Int, radius: Float) {
+        stageVisLeft = cardContainer.translationX
+        stageVisTop = cardContainer.translationY
+        stageVisW = w.toFloat()
+        stageVisH = h.toFloat()
+        if (isMiniWindow) return
+        controls.positionForRotation(w - stageBaseW, h - stageBaseH, radius)
+    }
+
+    private fun positionAfterTurn(cx: Int, cy: Int): IntArray {
+        val normal = if (isMiniWindow || isHidden) {
+            viewport.clampDragOffset(savedNormalX, savedNormalY, normalWidth, normalHeight)
+        } else viewport.clampLaunchAnchor(cx, cy, normalWidth, normalHeight)
+        savedNormalW = normalWidth
+        savedNormalH = normalHeight
+        savedNormalX = normal[0]
+        savedNormalY = normal[1]
+        if (!isMiniWindow && !isHidden) return normal
+        val loc = normalizeMiniLocation(getMiniLocation())
+        val target = if (isHidden) loc else resolveMiniSlot(miniDockPosition.onLeft, loc[1])
+        miniPosition = target.copyOf()
+        return target
+    }
+
+    private fun placeAfterTurn(target: IntArray) {
+        val mini = isMiniWindow || isHidden
+        windowLayoutParams.width = if (mini) miniWidth else normalWidth
+        windowLayoutParams.height = if (mini) miniHeight else normalHeight
+        windowLayoutParams.x = target[0]
+        windowLayoutParams.y = target[1]
+        if (!mini) controls.updateTopPillWidth(normalWidth)
+        cardContainer.resetPivot()
+        updateChromeStyle()
+        safeUpdateLayout(rootView, windowLayoutParams)
+        resumeLayout()
     }
 
     private fun onScreenOrientationChanged() {
-        if (isDestroyed || isClosing || isExpandingToFullscreen) return
-        cancelSpringAnimations(finalizeMiniLayout = true)
-        cancelCoalescedLayout()
-        hidePopupMenu(immediate = true)
+        if (!active || isExpandingToFullscreen) return
+        // A close in progress must still return its task to the background after rotation.
+        if (!isHidden && closeAnimator?.isStarted == true) return
+        if (turningSwipeHome != null) {
+            // WMS may still be presenting landscape frames. The preview changes
+            // axes only in the layout pass for the new buffer.
+            refreshDisplayMetricsCache()
+            initMiniSize()
+            return
+        }
+        session.cancelCapture()
+        cancelSpringAnimations()
+        controls.hidePopupMenu(immediate = true)
         cancelCardAnimations()
+        val previous = getScreenBounds()
+        val oldW = realScreenWidth
+        val oldH = realScreenHeight
         if (inInteractiveStage) {
-            val b = getScreenBounds()
-            exitInteractiveStage(
-                b.width().coerceAtLeast(2),
-                b.height().coerceAtLeast(2),
-                (b.exactCenterX() - realScreenWidth / 2f).roundToInt(),
-                (b.exactCenterY() - realScreenHeight / 2f).roundToInt(),
-                touchable = !isHidden
-            )
+            exitInteractiveStage(previous.width(), previous.height(),
+                previous.centerX() - oldW / 2, previous.centerY() - oldH / 2, !isHidden)
         }
         refreshDisplayMetricsCache()
         initMiniSize()
         computeInitialNormalSize()
-        if (isFloating || isHidden) {
-            val clampedSaved = clampNormalLp(savedNormalX, savedNormalY, normalWidth, normalHeight)
-            savedNormalW = normalWidth
-            savedNormalH = normalHeight
-            savedNormalX = clampedSaved[0]
-            savedNormalY = clampedSaved[1]
-            val norm = normalizeMiniLocation(getMiniLocation())
-            val target = if (isHidden) norm else resolveMiniSlot(hangUpPosition[0], norm[1])
-            lastMiniLocation = target.copyOf()
-            windowLayoutParams.width = hangUpViewWidth
-            windowLayoutParams.height = hangUpViewHeight
-            windowLayoutParams.x = target[0]
-            windowLayoutParams.y = target[1]
-            safeUpdateLayout(rootView, windowLayoutParams)
-        } else {
-            val clamped = clampNormalLp(windowLayoutParams.x, windowLayoutParams.y, normalWidth, normalHeight)
-            windowLayoutParams.width = normalWidth
-            windowLayoutParams.height = normalHeight
-            windowLayoutParams.x = clamped[0]
-            windowLayoutParams.y = clamped[1]
-            savedNormalW = normalWidth
-            savedNormalH = normalHeight
-            savedNormalX = clamped[0]
-            savedNormalY = clamped[1]
-            updateTopPillWidth(normalWidth)
-            safeUpdateLayout(rootView, windowLayoutParams)
+        val cx = (previous.exactCenterX() * realScreenWidth / oldW).roundToInt()
+        val cy = (previous.exactCenterY() * realScreenHeight / oldH).roundToInt()
+        placeAfterTurn(positionAfterTurn(cx, cy))
+    }
+
+    private fun resumeRequestedTurn() {
+        if ((displayWidth > displayHeight) != (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE)) {
+            mainHandler.removeCallbacks(applyRequestedTurn)
+            mainHandler.post(applyRequestedTurn)
+        }
+    }
+
+    // Keep the non-touchable overlay at a fixed origin through the display
+    // change. Resizing a card-sized WMS surface here can expose the new
+    // wide buffer at the old tall surface's top-left for one frame.
+    private fun layoutSwipePreview(home: Rect?) {
+        val wasTurning = turningSwipeHome != null
+        turningSwipeHome = home?.takeIf {
+            initialLandscape == true && it.width() < it.height() && (wasTurning || !screenIsPortrait())
+        }
+        val turning = turningSwipeHome != null
+        windowLayoutParams.apply {
+            width = if (turning) WindowManager.LayoutParams.MATCH_PARENT else normalWidth
+            height = if (turning) WindowManager.LayoutParams.MATCH_PARENT else normalHeight
+            x = if (turning) 0 else savedNormalX
+            y = if (turning) 0 else savedNormalY
+        }
+        if (turning) {
+            if (!screenIsPortrait()) lastLandscapeRotation = screenRotation
+            cardContainer.layoutParams = FrameLayout.LayoutParams(normalWidth, normalHeight, Gravity.CENTER)
+        } else if (wasTurning) {
+            cardContainer.rotation = 0f
+            cardContainer.translationX = 0f
+            cardContainer.translationY = 0f
+            cardContainer.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+    }
+
+    private fun alignSwipePreview(home: Rect, width: Int, height: Int) {
+        WindowGeometry.swipePreviewPose(home.centerX(), home.centerY(), width, height,
+            lastLandscapeRotation == Surface.ROTATION_270) { x, y, angle ->
+            cardContainer.rotation = angle
+            cardContainer.translationX = x - width * .5f
+            cardContainer.translationY = y - height * .5f
+        }
+    }
+
+    private fun swipeBounds(home: Rect): Rect {
+        if (initialLandscape != true || home.width() >= home.height()) return home
+        val halfW = home.height() / 2
+        val halfH = home.width() / 2
+        return WindowGeometry.swipePreviewPose(home.centerX(), home.centerY(), realScreenWidth, realScreenHeight,
+            screenRotation == Surface.ROTATION_270) { x, y, _ ->
+            Rect(x - halfW, y - halfH, x + halfW, y + halfH)
         }
     }
 
@@ -3053,164 +2271,109 @@ internal class WindowScene(
     // cancellation share the same release path, including orientation changes.
     private var expansion: FullscreenTransition? = null
 
-    private fun cancelExpandForOrientationChange() {
-        if (!isExpandingToFullscreen || isDestroyed) return
-        if (session.capturing) {
-            // Rotation can preempt the preview before the task has moved.
-            session.cancelCapture()
-            if (!AndroidTasks.moveTaskFromDisplayToDefault(displayId, taskId)) return reopenFullscreen()
-        }
-        expansion?.complete() ?: finishAfterSurfaceExpand()
-    }
-
     private fun startSurfaceControlledExpand() {
         refreshDisplayMetricsCache()
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
-        hidePopupMenu(immediate = true)
-        clearExpandFreezeLayer()
-        WindowRuntime.clearBackFocusIfMatches(displayId)
+        cancelCardAnimations()
+        controls.hidePopupMenu(immediate = true)
+        WindowRuntime.clearBackFocusIfMatches(displayId, transitioning = true)
+        fixedSurfaceTexture?.setTargetFrameRate(0)
+        FrameRateController.reconcile(immediate = true)
         session.cancelCapture()
-        // A committed exit never returns to this input surface. Keep the already drawn
-        // texture at its measured size and transform its parent, with no GPU readback.
-        val heldW = textureView.width
-        val heldH = textureView.height
-        if (initFinish && session.attached && heldW > 0 && heldH > 0 &&
-            fixedSurfaceTexture?.holdForExit(textureView, heldW, heldH) == true
-        ) {
-            expandHeldBaseW = heldW
-            beginExpansion(ExitPreview.HELD, heldW, heldH)
+        var task = WindowRuntime.getTopTaskIdOnDisplay(displayId).takeIf { it > 0 } ?: taskId
+        val bounds = getScreenBounds()
+        val width = textureView.width
+        val height = textureView.height
+        fun finish(moved: Boolean) {
+            if (isDestroyed) return
+            expansion = null
+            if (!moved) componentName?.let {
+                runCatching { AndroidHostServices.launch(it, userId, Display.DEFAULT_DISPLAY) }
+                    .onFailure { error -> HostLog.w("Fullscreen launch failed", error) }
+            }
+            realDestroy()
+        }
+        fun move(coveredTurn: Boolean = false): Boolean {
+            if (isDestroyed || task <= 0) return false
+            // A child task may have come forward during the zoom. Watch the task we actually move.
+            val previous = task
+            task = WindowRuntime.getTopTaskIdOnDisplay(displayId).takeIf { it > 0 } ?: task
+            val moved = SystemTaskController.moveTaskFromDisplayToDefault(
+                displayId, task, coveredTurn && task == previous,
+            )
+            if (moved) session.stopOutputAfterMove()
+            return moved
+        }
+
+        if (task <= 0 || bounds.isEmpty || width <= 0 || height <= 0 || !firstFrame.live ||
+            !session.attached || SystemTaskController.isTaskInActiveTransition(task)) {
+            // An existing Shell transition still owns the task. Never move it twice.
+            finish(move())
             return
         }
-        expandHeldBaseW = 0
-        session.capture(heldW.coerceAtLeast(1), heldH.coerceAtLeast(1)) { frame ->
-            if (!active || !isExpandingToFullscreen) {
-                frame?.recycle()
-                return@capture
-            }
-            if (frame != null) {
-                snapshotBridgeView.aspectRatio = contentAspectRatio()
-                snapshotBridgeView.setSnapshot(frame, recycleOnClear = true)
-                textureView.alpha = 0f
-            }
-            beginExpansion(if (frame == null) ExitPreview.NONE else ExitPreview.COPIED, heldW, heldH)
-        }
-    }
 
-    private enum class ExitPreview { NONE, COPIED, HELD }
-
-    private fun beginExpansion(preview: ExitPreview, heldW: Int = 0, heldH: Int = 0) {
-        val hasPreview = preview != ExitPreview.NONE
-        val held = preview == ExitPreview.HELD
-        val task = WindowRuntime.getTopTaskIdOnDisplay(displayId).takeIf { it > 0 } ?: taskId
-        val bounds = getScreenBounds()
-        if (task <= 0 || bounds.isEmpty || realScreenWidth < 1 || realScreenHeight < 1) {
-            return reopenFullscreen()
-        }
-        val path = ExpansionPath(bounds.left, bounds.top, bounds.width(), bounds.height(),
-            realScreenWidth, realScreenHeight, cornerRadiusPx, 36f * density)
-        resetChromeInverseScale()
-        topPill.alpha = 0f
-        leftCornerHandle.alpha = 0f
-        rightCornerHandle.alpha = 0f
-        borderView.setAccentOverride(null, false)
-        borderView.alpha = 0f
-        hideActionHint()
-        textureView.setOnTouchListener(null)
-        val wasStaged = inInteractiveStage
-        inInteractiveStage = false
-        stageBaseW = 0
-        stageBaseH = 0
-        // ExpansionPath uses physical screen coordinates even when layout direction is RTL.
-        val leftEdge = if (rootView.layoutDirection == View.LAYOUT_DIRECTION_RTL) Gravity.END else Gravity.START
-        cardContainer.layoutParams = FrameLayout.LayoutParams(
-            if (held && heldW > 0) heldW else path.screenWidth,
-            if (held && heldH > 0) heldH else path.initialCrop,
-            Gravity.TOP or leftEdge,
+        clearExpandFreezeLayer()
+        val target = SystemTaskController.fullscreenTarget(
+            task, screenIsPortrait() && width > height, lastLandscapeRotation == Surface.ROTATION_270,
         )
-        cardContainer.pivotX = 0f
-        cardContainer.pivotY = 0f
-        // A slow/empty producer must not place an empty virtual display above
-        // the live task. Animate only the real layer when no preview was ready.
-        if (hasPreview) applyPreview(path, held) else cardContainer.alpha = 0f
-        val needWmUpdate = !wasStaged ||
-            windowLayoutParams.width != path.screenWidth ||
-            windowLayoutParams.height != path.screenHeight ||
-            windowLayoutParams.x != 0 ||
-            windowLayoutParams.y != 0 ||
-            (windowLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0
+        val turn = target.quarterTurn
+        val fullWidth = if (turn == 0) realScreenWidth else realScreenHeight
+        val fullHeight = if (turn == 0) realScreenHeight else realScreenWidth
+        val primaryDpi = context.resources.displayMetrics.densityDpi
+        val topInset = target.statusInset(screenRotation, statusBarHeightPx).coerceIn(0, fullHeight - 1)
+        val path = FullscreenGeometry(bounds.left, bounds.top, bounds.width(), bounds.height(),
+            fullWidth, fullHeight - topInset, radius(bounds.width(), bounds.height()), 0f,
+            contentTop = topInset, quarterTurn = turn)
+        controls.resetInverseScale()
+        controls.setHandleAlpha(0f)
+        controls.borderView.alpha = 0f
+        controls.hideActionHint()
+        textureView.setOnTouchListener(null)
+        inInteractiveStage = false
+        // Keep the producer at its measured size. Only the card and its outline move.
+        val gravity = if (turn != 0) Gravity.CENTER else Gravity.TOP or physicalLeftGravity()
+        cardContainer.layoutParams = FrameLayout.LayoutParams(width, height, gravity)
         windowLayoutParams.apply {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            width = path.screenWidth
-            height = path.screenHeight
+            this.width = if (turn != 0) WindowManager.LayoutParams.MATCH_PARENT else realScreenWidth
+            this.height = if (turn != 0) WindowManager.LayoutParams.MATCH_PARENT else realScreenHeight
             x = 0
             y = 0
         }
         applyDimPolicy(updateNow = false, forceDisable = true)
-        if (needWmUpdate) {
-            safeUpdateLayout(rootView, windowLayoutParams)
-        }
-        if (!AndroidTasks.moveTaskFromDisplayToDefault(displayId, task)) return reopenFullscreen()
-        if (held) session.stopOutputAfterMove()
-        val rotating = (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE) == screenIsPortrait()
-        if (rotating || AndroidTasks.isTaskInActiveTransition(task)) {
-            // Shell already animates the task in this case. Fade only our preview.
-            if (!hasPreview) {
-                AndroidTasks.restoreTaskSurfaceLayerAndFocus(task)
-                return finishAfterSurfaceExpand()
-            }
-            cancelCardAnimations()
-            cardContainer.animate().alpha(0f).setDuration(140L).setInterpolator(DecelerateInterpolator())
-                .withEndAction {
-                    if (!isDestroyed) {
-                        AndroidTasks.restoreTaskSurfaceLayerAndFocus(task)
-                        finishAfterSurfaceExpand()
-                    }
-                }.start()
-            mainHandler.postDelayed(fadeDeadline, 400L)
-            return
-        }
+        safeUpdateLayout(rootView, windowLayoutParams)
+
         val transition = FullscreenTransition(
-            acquire = { AndroidTasks.getTaskSurfaceForAnimation(task) },
-            restore = { AndroidTasks.restoreTaskSurfaceLayerAndFocus(task) },
-            path, { if (hasPreview) applyPreview(it, held) }, ::finishAfterSurfaceExpand
+            card = cardContainer, path = path,
+            freeze = { ready ->
+                if (fixedSurfaceTexture?.holdForExit(textureView, width, height) == true) ready(true)
+                else session.capture(width, height) { frame ->
+                    if (!active || !isExpandingToFullscreen) {
+                        frame?.recycle()
+                        return@capture
+                    }
+                    if (frame != null) {
+                        snapshotBridgeView.aspectRatio = contentAspectRatio()
+                        snapshotBridgeView.setSnapshot(frame, recycleOnClear = true)
+                        textureView.alpha = 0f
+                    }
+                    ready(frame != null)
+                }
+            },
+            transfer = ::move,
+            targetDrawn = {
+                SystemTaskController.taskDrawnOnDisplay(task, Display.DEFAULT_DISPLAY, path.wideToWide, target.showStatus)
+            },
+            finish = ::finish,
+            immersive = target.showStatus == false,
         )
         expansion = transition
+        if (topInset > 0 || displayWidth != fullWidth || displayHeight != fullHeight || displayDpi != primaryDpi) {
+            TaskMigrationHook.markTaskTracked(task)
+            runCatching { transition.prepareLayout(session, primaryDpi) }
+                .onFailure { HostLog.d("Fullscreen relayout unavailable", it) }
+        }
         runCatching { transition.play() }.onFailure { transition.complete() }
-    }
-
-    private val fadeDeadline = Runnable { finishAfterSurfaceExpand() }
-
-    private fun reopenFullscreen() {
-        componentName?.let {
-            runCatching { AndroidHost.launch(it, userId, Display.DEFAULT_DISPLAY) }
-                .onFailure { failure -> HostLog.w("Fullscreen launch failed", failure) }
-        }
-        finishAfterSurfaceExpand()
-    }
-
-    private fun applyPreview(path: ExpansionPath, held: Boolean) {
-        if (path.previewAlpha == 0f && cardContainer.alpha == 0f) return
-        val scale = if (held && expandHeldBaseW > 0) {
-            (path.scale * path.screenWidth) / expandHeldBaseW.toFloat()
-        } else if (held) {
-            path.heldScale
-        } else {
-            path.scale
-        }
-        cardContainer.translationX = path.x
-        cardContainer.translationY = path.y
-        cardContainer.scaleX = scale
-        cardContainer.scaleY = scale
-        cardContainer.alpha = path.previewAlpha
-        setVisualCornerRadius(path.radius, scale)
-    }
-
-    private fun finishAfterSurfaceExpand() {
-        if (isDestroyed) return
-        expansion = null
-        isAnimating = false
-        realDestroy()
     }
 
     private fun clearExpandFreezeLayer() {
@@ -3223,6 +2386,7 @@ internal class WindowScene(
     // Touch forwarding
 
     private fun forwardMotionEvent(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) snapshotBridgeView.finishPan()
         if (!normal || displayId <= 0 || !textureView.isAvailable) return
         val width = textureView.width
         val height = textureView.height
@@ -3231,7 +2395,7 @@ internal class WindowScene(
         try {
             touchMatrix.setScale(displayWidth.toFloat() / width, displayHeight.toFloat() / height)
             copy.transform(touchMatrix)
-            AndroidHost.sendToWindow(copy, displayId)
+            AndroidHostServices.sendToWindow(copy, displayId)
         } catch (failure: Exception) {
             HostLog.w("Touch dispatch failed for display $displayId", failure)
         } finally {
@@ -3239,143 +2403,77 @@ internal class WindowScene(
         }
     }
 
-    private fun trackRawMovement(tracker: VelocityTracker?, event: MotionEvent) {
-        val dx = event.rawX - event.x
-        val dy = event.rawY - event.y
-        event.offsetLocation(dx, dy)
-        tracker?.addMovement(event)
-        event.offsetLocation(-dx, -dy)
-    }
-
     // Teardown
 
     fun realDestroy() {
         if (isDestroyed) return
+        val prewarmOnly = isPreparedForHandoff
         isDestroyed = true
         isClosing = true
         isPreparedForHandoff = false
-        mainHandler.removeCallbacks(fadeDeadline)
-        expansion?.complete(notify = false)
+        mainHandler.removeCallbacks(applyRequestedTurn)
+        mainHandler.removeCallbacks(applyDeferredOptions)
+        deferredOptions = null
+        expansion?.cancel()
         expansion = null
         pendingTaskMoveRetryRunnable?.let(mainHandler::removeCallbacks)
         pendingTaskMoveRetryRunnable = null
         cancelSpringAnimations(finalizeMiniLayout = false)
-        cancelCoalescedLayout()
-        if (::topPill.isInitialized) topPill.animate().cancel()
-        if (::leftCornerHandle.isInitialized) leftCornerHandle.animate().cancel()
-        if (::rightCornerHandle.isInitialized) rightCornerHandle.animate().cancel()
+        if (::controls.isInitialized) controls.cancelAnimations()
         cancelCardAnimations()
-        if (::popupMenu.isInitialized) popupMenu.animate().cancel()
         clearExpandFreezeLayer()
-        ScreenMonitor.unwatch(this)
-        pendingHiddenCapsuleRunnable?.let(mainHandler::removeCallbacks)
-        pendingHiddenCapsuleRunnable = null
-        postArrivalFallbackRunnable?.let(mainHandler::removeCallbacks)
-        postArrivalFallbackRunnable = null
-        HiddenDock.unregisterHiddenWindow(this, animateRetract = false)
-        if (::rootView.isInitialized) {
-            rootView.removeCallbacks(initTimeoutRunnable)
-            if (rootView.isAttachedToWindow) {
-                val removedImmediate = runCatching {
-                    AndroidHost.windowManager.removeViewImmediate(rootView)
-                    true
-                }.getOrDefault(false)
-                if (!removedImmediate) {
-                    runCatching { AndroidHost.windowManager.removeView(rootView) }
-                }
-            }
+        DisplayChangeObserver.unwatch(this)
+        if (::firstFrame.isInitialized) firstFrame.cancel()
+        HiddenDockController.unregisterHiddenWindow(this, animateRetract = false)
+        if (rootRegistered) {
+            rootRegistered = false
+            runCatching { AndroidHostServices.windowManager.removeViewImmediate(rootView) }
+                .onFailure { runCatching { AndroidHostServices.windowManager.removeView(rootView) } }
         }
         WindowRuntime.detach(this)
-        session.release()
+        session.release(prewarmOnly = prewarmOnly)
         val consumer = fixedSurfaceTexture
         fixedSurfaceTexture = null
+        consumer?.setTargetFrameRate(0)
         if (consumer != null && !consumer.isReleased &&
             (!::textureView.isInitialized || !textureView.isAttachedToWindow)
         ) runCatching { consumer.release() }
     }
 
-    private fun cancelCardAnimations() {
+    private fun cancelCardAnimations(keepPendingWide: Boolean = active && !isMiniWindow) {
         if (::cardContainer.isInitialized) {
+            cancelOpening(keepPendingWide)
             cardContainer.animate().setUpdateListener(null).setListener(null).cancel()
+            if (revealingMini) finishMiniReveal()
             cardContainer.setLayerType(View.LAYER_TYPE_NONE, null)
         }
     }
 
     private fun cancelSpringAnimations(finalizeMiniLayout: Boolean = true) {
+        rotationTransition?.finish()
         springAnim?.cancel()
         springAnim = null
         elasticSnapAnim?.cancel()
         elasticSnapAnim = null
-        topPreviewSizeAnim?.cancel()
-        topPreviewSizeAnim = null
-        topExpandEntryAnim?.cancel()
-        topExpandEntryAnim = null
-        bottomCloseEntryAnim?.cancel()
-        bottomCloseEntryAnim = null
+        dragFeedback?.cancel()
         stageSettleAnim?.cancel()
         stageSettleAnim = null
         closeAnimator?.cancel()
         closeAnimator = null
-        activeMiniSpringSettled = true
-        activeMiniMorphSettled = true
-        miniMorphAnimator?.let { anim ->
-            miniMorphAnimator = null
-            anim.cancel()
-            if (finalizeMiniLayout && !isDestroyed && isFloating && !isHidden) {
-                applyMiniChromeLayout()
-                val dest = lastMiniLocation.takeIf { it[0] != -1 || it[1] != -1 } ?: genFloatViewLocation()
-                exitInteractiveStage(hangUpViewWidth, hangUpViewHeight, dest[0], dest[1], touchable = true)
-            }
-        }
-        pendingHiddenCapsuleRunnable?.let(mainHandler::removeCallbacks)
+        miniTransition?.finish(settle = finalizeMiniLayout)
+        val pendingDock = pendingHiddenCapsuleRunnable
+        pendingDock?.let(mainHandler::removeCallbacks)
         pendingHiddenCapsuleRunnable = null
-    }
-
-    private fun scheduleCoalescedLayout(w: Int, h: Int, x: Int, y: Int) {
-        if (!pendingLayoutUpdate &&
-            windowLayoutParams.width == w &&
-            windowLayoutParams.height == h &&
-            windowLayoutParams.x == x &&
-            windowLayoutParams.y == y
-        ) return
-        pendingLpW = w
-        pendingLpH = h
-        pendingLpX = x
-        pendingLpY = y
-        if (!pendingLayoutUpdate) {
-            pendingLayoutUpdate = true
-            choreographer.postFrameCallback(layoutFrameCallback)
-        }
-    }
-
-    private fun flushCoalescedLayout() {
-        if (!pendingLayoutUpdate) return
-        choreographer.removeFrameCallback(layoutFrameCallback)
-        pendingLayoutUpdate = false
-        if (isDestroyed || !::rootView.isInitialized || !rootView.isAttachedToWindow) return
-        if (windowLayoutParams.width != pendingLpW ||
-            windowLayoutParams.height != pendingLpH ||
-            windowLayoutParams.x != pendingLpX ||
-            windowLayoutParams.y != pendingLpY
-        ) {
-            windowLayoutParams.width = pendingLpW
-            windowLayoutParams.height = pendingLpH
-            windowLayoutParams.x = pendingLpX
-            windowLayoutParams.y = pendingLpY
-            safeUpdateLayout(rootView, windowLayoutParams)
-        }
-    }
-
-    private fun cancelCoalescedLayout() {
-        if (pendingLayoutUpdate) {
-            choreographer.removeFrameCallback(layoutFrameCallback)
-            pendingLayoutUpdate = false
+        if (finalizeMiniLayout && isHidden && active) {
+            // Rotation can cancel the slide before the delayed capsule is registered.
+            finishHiding()
+            pendingDock?.run()
         }
     }
 
     private fun safeUpdateLayout(view: View, lp: WindowManager.LayoutParams) {
         if (!isDestroyed && view.isAttachedToWindow) {
-            runCatching { AndroidHost.windowManager.updateViewLayout(view, lp) }
+            runCatching { AndroidHostServices.windowManager.updateViewLayout(view, lp) }
         }
     }
 
@@ -3388,35 +2486,38 @@ internal class WindowScene(
     }
 
     fun attachPreparedSnapshot(bitmap: Bitmap) {
-        if (!active || isExpandingToFullscreen || initFinish || !::snapshotBridgeView.isInitialized) {
+        if (!active || isExpandingToFullscreen || !::firstFrame.isInitialized || !firstFrame.acceptsPreview) {
             if (bitmap.config != Bitmap.Config.HARDWARE) bitmap.recycle()
             return
         }
         if (bitmap.isRecycled) return
-        snapshotBridgeView.aspectRatio = contentAspectRatio()
-        snapshotBridgeView.setSnapshot(bitmap)
-        if (::textureView.isInitialized) {
-            textureView.alpha = 1f
+        // Recents may have changed bar visibility since prewarming. Read
+        // the source layout when the preview arrives, before moving the task.
+        if (landscapeSwipe && isPreparedForHandoff && !screenIsPortrait()) {
+            previewStatusTop = SystemTaskController.fullscreenTarget(taskId, false, false, entering = true)
+                .statusInset(screenRotation, statusBarHeightPx)
         }
+        val w = if (startHiddenForHandoff) normalWidth else windowLayoutParams.width
+        val h = if (startHiddenForHandoff) normalHeight else windowLayoutParams.height
+        val anchor = WindowGeometry.swipeAnchor(realScreenWidth, realScreenHeight, w, h, statusBarHeightPx)
+        snapshotBridgeView.aspectRatio = w.toFloat() / h.coerceAtLeast(1)
+        val start = WindowGeometry.swipeAnchorX(landscapeSwipe, rootView.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        snapshotBridgeView.setSnapshot(bitmap, recycleOnClear = bitmap.config != Bitmap.Config.HARDWARE,
+            anchorY = anchor, anchorX = start)
+        firstFrame.previewReady()
     }
 
-    /**
-     * Flips cardContainer visible at exact Quickstep target bounds with zero WMS relayout,
-     * so Launcher can tear down its Recents app leash behind an already-opaque frame.
-     */
-    fun revealPreparedOverlay(bounds: Rect?): Boolean {
-        if (!active || !isPreparedForHandoff || !::rootView.isInitialized || !rootView.isAttachedToWindow) {
-            return false
-        }
+    fun updatePreparedBounds(bounds: Rect?) {
+        if (!active || !isPreparedForHandoff || !::rootView.isInitialized) return
         if (bounds != null && !bounds.isEmpty) {
-            val ew = (bounds.width() / 2) * 2
-            val eh = (bounds.height() / 2) * 2
-            val lx = (bounds.centerX() - realScreenWidth / 2f).roundToInt()
-            val ly = (bounds.centerY() - realScreenHeight / 2f).roundToInt()
-            if (abs(windowLayoutParams.width - ew) > 1 ||
-                abs(windowLayoutParams.height - eh) > 1 ||
-                abs(windowLayoutParams.x - lx) > 1 ||
-                abs(windowLayoutParams.y - ly) > 1
+            val mapped = swipeBounds(bounds)
+            val ew = (mapped.width() / 2) * 2
+            val eh = (mapped.height() / 2) * 2
+            val lx = (mapped.centerX() - realScreenWidth / 2f).roundToInt()
+            val ly = (mapped.centerY() - realScreenHeight / 2f).roundToInt()
+            if (abs(normalWidth - ew) > 1 || abs(normalHeight - eh) > 1 ||
+                abs(savedNormalX - lx) > 1 || abs(savedNormalY - ly) > 1 ||
+                (turningSwipeHome != null && turningSwipeHome != bounds)
             ) {
                 normalWidth = ew.coerceAtLeast(2)
                 normalHeight = eh.coerceAtLeast(2)
@@ -3424,72 +2525,47 @@ internal class WindowScene(
                 savedNormalH = normalHeight
                 savedNormalX = lx
                 savedNormalY = ly
-                windowLayoutParams.width = normalWidth
-                windowLayoutParams.height = normalHeight
-                windowLayoutParams.x = lx
-                windowLayoutParams.y = ly
-                updateTopPillWidth(normalWidth)
+                layoutSwipePreview(bounds)
+                controls.updateTopPillWidth(normalWidth)
+                updateChromeStyle()
                 safeUpdateLayout(rootView, windowLayoutParams)
             }
         }
-        if (::snapshotBridgeView.isInitialized && snapshotBridgeView.visibility != View.VISIBLE && taskId > 0) {
-            AndroidTasks.captureLiveTaskPreview(taskId, userId)?.let { preview ->
-                attachPreparedSnapshot(preview.bitmap)
-            }
-        }
-        cardContainer.alpha = 1f
-        cardContainer.scaleX = 1f
-        cardContainer.scaleY = 1f
-        isRevealedForHandoff = true
-        cardContainer.invalidate()
-        rootView.invalidate()
-        return true
     }
 
-    fun awaitRevealedFrame(onCommitted: () -> Unit) {
-        if (isDestroyed || !::rootView.isInitialized || !rootView.isAttachedToWindow) {
-            onCommitted()
-            return
-        }
-        // postOnAnimation runs on the next VSYNC before ViewRootImpl traversal;
-        // posting once from there ensures performDraw has submitted our frame to RenderThread.
-        rootView.postOnAnimation {
-            if (isDestroyed || !rootView.isAttachedToWindow) {
-                onCommitted()
-            } else {
-                rootView.post { onCommitted() }
-            }
+    val hasSubmittedPreview: Boolean
+        get() = ::firstFrame.isInitialized && firstFrame.previewSubmitted
+
+    fun revealPreparedOverlay() {
+        if (!active || !isPreparedForHandoff) return
+        firstFrame.requestPreview()
+        if (landscapeSwipe) {
+            // Begin matching the compact layout as soon as the launcher
+            // reveals the preview. Commit may follow several frames later.
+            snapshotBridgeView.settleLandscape(previewStatusTop, displayHeight, releaseOnEnd = false)
         }
     }
 
     fun commitPreparedSwipeWindow() {
-        if (isDestroyed || isClosing || !isPreparedForHandoff) return
+        if (!active || !isPreparedForHandoff) return
+        revealPreparedOverlay()
         isPreparedForHandoff = false
         isFocusedWindow = true
-        windowLayoutParams.alpha = 1f
-        cardContainer.alpha = 1f
-        windowLayoutParams.flags = windowLayoutParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        applyDimPolicy(updateNow = false)
-        updateChromeStyle()
-        safeUpdateLayout(rootView, windowLayoutParams)
-        isRevealedForHandoff = true
-
-        topPill.animate().cancel()
-        leftCornerHandle.animate().cancel()
-        rightCornerHandle.animate().cancel()
-        topPill.animate().setStartDelay(0L).alpha(1f).setDuration(110L).setInterpolator(DecelerateInterpolator()).start()
-        leftCornerHandle.animate().setStartDelay(0L).alpha(1f).setDuration(110L).setInterpolator(DecelerateInterpolator()).start()
-        rightCornerHandle.animate().setStartDelay(0L).alpha(1f).setDuration(110L).setInterpolator(DecelerateInterpolator()).start()
-        isAnimating = false
-
+        if (!landscapeSwipe && snapshotBridgeView.hasCenteredArtwork) {
+            centeredPreview = true
+            snapshotBridgeView.panToCenter(releaseOnEnd = false)
+        }
         if (session.attached) dispatchInitialTaskLaunch()
     }
 
     private fun dispatchInitialTaskLaunch() {
         if (WindowRuntime.getWindow(displayId) === this) return
         if (!WindowRuntime.attach(this)) return realDestroy()
-        textureView.postDelayed(initTimeoutRunnable, 500L)
+        firstFrame.beginMove(::launchOnDisplay)
+    }
 
+    private fun launchOnDisplay() {
+        if (!active || WindowRuntime.getWindow(displayId) !== this) return
         if (taskId > 0) {
             val initialDelay = if (directToMini) MINI_TASK_MOVE_DELAY_MS else 0L
             val moveAction = {
@@ -3497,14 +2573,13 @@ internal class WindowScene(
                     WindowRuntime.moveTaskToDisplay(taskId, displayId)
                 }
             }
-            if (initialDelay > 0L) mainHandler.postDelayed(moveAction, initialDelay) else moveAction()
-            // Safety retry if task still hasn't moved and isn't currently waiting on a Shell Transition
+            // Register before moving. The task listener can run inline on this thread.
             pendingTaskMoveRetryRunnable?.let(mainHandler::removeCallbacks)
             pendingTaskMoveRetryRunnable = Runnable {
                 pendingTaskMoveRetryRunnable = null
                 if (!isDestroyed && !isClosing && displayId >= 0 &&
-                    !WindowRuntime.hasTaskOnDisplay(displayId) &&
-                    !WindowRuntime.hasPendingMove(taskId)
+                    !WindowRuntime.hasPendingMove(taskId) &&
+                    !WindowRuntime.recoverTask(this)
                 ) {
                     HostLog.d("$TAG: Retry moveTaskToDisplay($taskId -> $displayId) after transition settle")
                     WindowRuntime.moveTaskToDisplay(taskId, displayId)
@@ -3512,6 +2587,7 @@ internal class WindowScene(
             }.also {
                 mainHandler.postDelayed(it, initialDelay + 600L)
             }
+            if (initialDelay > 0L) mainHandler.postDelayed(moveAction, initialDelay) else moveAction()
         } else if (componentName != null && userId >= 0) {
             WindowRuntime.startComponent(this)
         }
@@ -3522,7 +2598,14 @@ internal class WindowScene(
         runCatching {
             fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
                 ?: surface.setDefaultBufferSize(displayWidth, displayHeight)
-            displayId = session.connect(surface, displayWidth, displayHeight, displayDpi)
+            displayId = session.connect(
+                surface,
+                displayWidth,
+                displayHeight,
+                displayDpi,
+                minRefreshRateHz = maxOf(config.focusedFps, config.unfocusedFps, config.miniFps).toFloat(),
+            )
+            if (landscapeSwipe && !screenIsPortrait()) session.alignLandscapeCutout()
             if (!isPreparedForHandoff) dispatchInitialTaskLaunch()
         }.onFailure {
             HostLog.e("MiniWindow could not create its display", it)
@@ -3539,94 +2622,14 @@ internal class WindowScene(
             } else Unit
     }
 
-    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        if (::textureView.isInitialized) textureView.removeCallbacks(initTimeoutRunnable)
-        postArrivalFallbackRunnable?.let(mainHandler::removeCallbacks)
-        postArrivalFallbackRunnable = null
-        return true
-    }
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-        (surface as? WindowTexture)?.presented()
-        if (!initFinish) {
-            if (taskId > 0 && taskArrivedAtMs == 0L) {
-                if (WindowRuntime.hasTaskOnDisplay(displayId)) {
-                    markTaskArrivedOnDisplay()
-                } else {
-                    // Ignore blank/black SurfaceFlinger frames emitted before task arrives on this VD.
-                    return
-                }
-            }
-            updateFrameCount++
-            postArrivalFrameCount++
-            val elapsed = if (taskArrivedAtMs > 0L) SystemClock.uptimeMillis() - taskArrivedAtMs else 100L
-            if (postArrivalFrameCount >= 2 || (postArrivalFrameCount >= 1 && elapsed >= 28L) || (taskId <= 0 && updateFrameCount >= 2)) {
-                finishInitialReveal()
-            }
-        }
-    }
-
-    /**
-     * Hardware-friendly aspect-matched snapshot bridge layer eliminating Frame-0 black flashes
-     * and smoothing crossfades during swipe-up handoff, rotation, and fullscreen expand.
-     */
-    private class SnapshotBridgeView(
-        context: Context,
-        var aspectRatio: Float
-    ) : View(context) {
-        private var snapshot: Bitmap? = null
-        private var recycleOwnedBitmap = false
-        private val srcRect = Rect()
-        private val dstRect = Rect()
-        private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-
-        init {
-            isClickable = false
-            isFocusable = false
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-
-        fun setSnapshot(bmp: Bitmap, recycleOnClear: Boolean = false) {
-            val prev = snapshot
-            val prevOwned = recycleOwnedBitmap
-            snapshot = bmp
-            recycleOwnedBitmap = recycleOnClear
-            alpha = 1f
-            visibility = VISIBLE
-            invalidate()
-            if (prevOwned && prev != null && prev !== bmp && !prev.isRecycled && prev.config != Bitmap.Config.HARDWARE) {
-                prev.recycle()
-            }
-        }
-
-        fun clear() {
-            val prev = snapshot
-            val prevOwned = recycleOwnedBitmap
-            snapshot = null
-            recycleOwnedBitmap = false
-            visibility = GONE
-            alpha = 0f
-            invalidate()
-            if (prevOwned && prev != null && !prev.isRecycled && prev.config != Bitmap.Config.HARDWARE) {
-                prev.recycle()
-            }
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val bmp = snapshot ?: return
-            if (bmp.isRecycled || width <= 0 || height <= 0) return
-            val targetRatio = aspectRatio.coerceAtLeast(0.2f)
-            val bmpRatio = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
-            if (bmpRatio > targetRatio * 1.02f) {
-                val cropW = min(bmp.width, (bmp.height * targetRatio).roundToInt()).coerceAtLeast(1)
-                val cropLeft = ((bmp.width - cropW) / 2).coerceAtLeast(0)
-                srcRect.set(cropLeft, 0, cropLeft + cropW, bmp.height)
-            } else {
-                val cropH = min(bmp.height, (bmp.width / targetRatio).roundToInt()).coerceAtLeast(1)
-                srcRect.set(0, 0, bmp.width, cropH)
-            }
-            dstRect.set(0, 0, width, height)
-            runCatching { canvas.drawBitmap(bmp, srcRect, dstRect, paint) }
+        val produced = (surface as? WindowSurfaceTexture)?.presented() == true
+        if (produced) rotationTransition?.frameArrived()
+        if (!::firstFrame.isInitialized || firstFrame.live || !firstFrame.frameUpdated(produced)) return
+        snapshotBridgeView.checkFirstFrame(session) { centered ->
+            if (active && !firstFrame.live && !isExpandingToFullscreen) centeredPreview = centered
         }
     }
 }

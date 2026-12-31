@@ -1,0 +1,55 @@
+---
+import type { SiteCopy } from '../i18n/types';
+
+interface Props {
+  copy: SiteCopy;
+}
+
+const { copy } = Astro.props;
+---
+
+<section id="compatibility" class="py-16 mw-hairline-t sm:py-24 lg:py-28">
+  <div class="mx-auto max-w-6xl px-5 sm:px-8" data-reveal="up">
+    <header class="max-w-2xl">
+      <p class="text-[12.5px] font-medium tracking-[0.08em] uppercase text-[var(--accent)]">
+        {copy.requirements.eyebrow}
+      </p>
+      <h2 class="mt-4 text-[clamp(2rem,3.6vw,2.75rem)] leading-[1.14] font-semibold tracking-[-0.03em] text-[var(--ink-primary)]">
+        {copy.requirements.title}
+      </h2>
+    </header>
+
+    <dl class="mt-10 grid gap-x-8 gap-y-8 pt-8 mw-hairline-t sm:mt-14 sm:grid-cols-2 sm:gap-y-10 sm:pt-10 lg:grid-cols-4">
+      {
+        copy.requirements.items.map((item) => (
+          <div>
+            <dt class="text-[12.5px] font-medium text-[var(--ink-muted)]">{item.label}</dt>
+            <dd class="tnum mt-2 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+              {item.value}
+            </dd>
+            <p class="mt-2 text-[14px] leading-[1.65] text-[var(--ink-secondary)]">
+              {item.detail}
+            </p>
+          </div>
+        ))
+      }
+    </dl>
+
+    <div class="mt-10 flex flex-wrap items-center gap-x-7 gap-y-3">
+      <a
+        href={copy.requirements.guideHref}
+        class="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--accent)] transition-opacity hover:opacity-80"
+      >
+        <span>{copy.requirements.guideLabel}</span>
+        <span aria-hidden="true">→</span>
+      </a>
+      <a
+        href={copy.requirements.faqHref}
+        class="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+      >
+        <span>{copy.requirements.faqLabel}</span>
+        <span aria-hidden="true">→</span>
+      </a>
+    </div>
+  </div>
+</section>

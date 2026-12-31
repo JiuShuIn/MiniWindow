@@ -29,6 +29,7 @@ class MiniWindowApplication : Application() {
     }
 
     fun syncConfigToService() {
+        WindowClient.invalidateSettings()
         if (!main.hasCallbacks(sync)) main.post(sync)
     }
 

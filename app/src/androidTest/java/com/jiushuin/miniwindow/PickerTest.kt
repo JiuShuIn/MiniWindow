@@ -8,6 +8,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import android.widget.EditText
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Bundle
@@ -20,7 +21,7 @@ import android.widget.FrameLayout
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jiushuin.miniwindow.feature.sidebar.AppPicker
-import com.jiushuin.miniwindow.feature.sidebar.LauncherCatalog
+import com.jiushuin.miniwindow.feature.sidebar.AppCatalog
 import com.jiushuin.miniwindow.feature.sidebar.PickerSurface
 import com.jiushuin.miniwindow.platform.profileId
 import kotlinx.coroutines.runBlocking
@@ -59,7 +60,7 @@ class PickerTest {
     }
 
     @Test fun catalogSeesLauncherAppsWithNarrowPackageQueries() {
-        val apps = runBlocking { LauncherCatalog(app).all() }
+        val apps = runBlocking { AppCatalog(app).all() }
         val ownId = Process.myUserHandle().profileId()
         val own = apps.filter { it.userId == ownId }.map { it.packageName }.toSet()
         val entries = app.packageManager.queryIntentActivities(
@@ -111,17 +112,30 @@ class PickerTest {
                 assertNull(quick.adapter)
                 assertEquals(2, panel.mounts)
                 assertEquals(1, panel.removals)
+                panel.layout().findViewById<EditText>(R.id.picker_search_input).setText("___no_matching_app___")
             }
             val deadline = SystemClock.uptimeMillis() + 5000
-            var count = 0
-            while (count == 0 && SystemClock.uptimeMillis() < deadline) {
+            var count = -1
+            while (count < 0 && SystemClock.uptimeMillis() < deadline) {
                 runner.runOnMainSync {
                     val grid = panel.root?.findViewById<RecyclerView>(R.id.picker_grid)
-                    count = grid?.adapter?.itemCount ?: 0
+                    count = grid?.adapter?.itemCount ?: -1
                 }
-                if (count == 0) SystemClock.sleep(16)
+                if (count < 0) SystemClock.sleep(16)
             }
-            assertTrue(count > 0)
+            assertEquals("Input typed during catalog loading must apply", 0, count)
+            runner.runOnMainSync {
+                val search = panel.layout().findViewById<EditText>(R.id.picker_search_input)
+                val adapter = requireNotNull(panel.layout().findViewById<RecyclerView>(R.id.picker_grid).adapter)
+                search.setText(app.packageName)
+                val matches = adapter.itemCount
+                assertTrue(matches > 0)
+                search.setText("  " + app.packageName.uppercase() + "  ")
+                assertEquals(matches, adapter.itemCount)
+                search.text.clear()
+                assertTrue(adapter.itemCount >= matches)
+            }
+            runner.waitForIdleSync()
             runner.runOnMainSync {
                 grid = panel.layout().findViewById(R.id.picker_grid)
                 assertTrue(grid.isAttachedToWindow)

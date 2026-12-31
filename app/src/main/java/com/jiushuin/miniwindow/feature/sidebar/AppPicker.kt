@@ -1,21 +1,17 @@
 package com.jiushuin.miniwindow.feature.sidebar
 
-import android.animation.ValueAnimator
 import android.content.Context
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
-import android.text.Editable
-import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -25,13 +21,22 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import blur.compose.BlurBackdropSourceView
+import blur.compose.BlurEdgePresets
+import blur.compose.BlurGlassEdgeView
+import blur.compose.BlurOverlayMotion
+import blur.compose.BlurWindowBackdropController
 import com.jiushuin.miniwindow.R
-import com.jiushuin.miniwindow.data.WindowPreferences
-import com.jiushuin.miniwindow.ipc.WindowCommandService
+import com.jiushuin.miniwindow.data.AppSelectionRepository
+import com.jiushuin.miniwindow.data.PrefKeys
+import com.jiushuin.miniwindow.ipc.WindowClient
+import com.jiushuin.miniwindow.ipc.WindowOpenRequest
 import com.jiushuin.miniwindow.platform.physicalEdge
+import com.jiushuin.miniwindow.platform.systemDimenPx
 import com.jiushuin.miniwindow.ui.MainActivity
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -45,18 +50,41 @@ import kotlin.math.roundToInt
 
 internal interface PickerSurface {
     val bounds: Rect
+    val supportsBlurBehind: Boolean get() = false
+    val animatesDismiss: Boolean get() = false
     fun attach(root: View, quick: Boolean)
+    fun updateBlurBehind(root: View, radiusPx: Int) {}
     fun detach(root: View)
 }
 
-private class OverlayPickerSurface(private val windows: WindowManager) : PickerSurface {
+private class OverlayPickerSurface(
+    private val context: Context,
+    private val windows: WindowManager,
+) : PickerSurface {
+    private var activeRoot: View? = null
+    private var activeParams: WindowManager.LayoutParams? = null
+    private var activeBlurEnabled = false
+
     override val bounds get() = windows.currentWindowMetrics.bounds
+    override val supportsBlurBehind: Boolean
+        get() = isLiveBlurEnabled() &&
+            BlurWindowBackdropController.isCrossWindowBlurAvailable(context, windows)
+    override val animatesDismiss: Boolean = true
+
+    private fun isLiveBlurEnabled(): Boolean =
+        context.getSharedPreferences(PrefKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(PrefKeys.LIVE_BLUR, true)
+
     override fun attach(root: View, quick: Boolean) {
-        val flags = if (quick) {
+        val blurBehind = !quick && supportsBlurBehind
+        var flags = if (quick) {
             WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         } else {
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        }
+        if (blurBehind) {
+            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         }
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -70,11 +98,34 @@ private class OverlayPickerSurface(private val windows: WindowManager) : PickerS
             fitInsetsTypes = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+            if (blurBehind) {
+                blurBehindRadius = 0
+            }
         }
         windows.addView(root, params)
+        activeRoot = root
+        activeParams = params
+        activeBlurEnabled = blurBehind
     }
 
-    override fun detach(root: View) = windows.removeViewImmediate(root)
+    override fun updateBlurBehind(root: View, radiusPx: Int) {
+        val params = activeParams ?: return
+        if (!activeBlurEnabled || activeRoot !== root) return
+        if (!root.isAttachedToWindow) return
+        val clamped = radiusPx.coerceAtLeast(0)
+        if (params.blurBehindRadius == clamped) return
+        params.blurBehindRadius = clamped
+        runCatching { windows.updateViewLayout(root, params) }
+    }
+
+    override fun detach(root: View) {
+        if (activeRoot === root) {
+            activeRoot = null
+            activeParams = null
+            activeBlurEnabled = false
+        }
+        windows.removeViewImmediate(root)
+    }
 }
 
 /** Each invocation owns one overlay and all of its outstanding requests. */
@@ -84,37 +135,40 @@ internal class AppPicker(
     private val onDismiss: () -> Unit
 ) {
     constructor(context: Context, windows: WindowManager, onDismiss: () -> Unit) :
-        this(context, OverlayPickerSurface(windows), onDismiss)
+        this(context, OverlayPickerSurface(context, windows), onDismiss)
 
     private val scope = MainScope()
-    private val onQueryFailure = CoroutineExceptionHandler { _, error ->
+    private val onQueryFailure = CoroutineExceptionHandler { failed, error ->
         android.util.Log.w("MiniWindow", "Picker query failed", error)
-        dismiss()
+        if (failed[Job] === query) dismiss()
     }
     private val inflater = LayoutInflater.from(context)
-    private val catalog = LauncherCatalog(context)
+    private val catalog = AppCatalog(context)
     private val icons = AppIcons(context.resources.getDimensionPixelSize(R.dimen.picker_icon_size))
     private val palette get() = SidebarPalette.resolve(context)
     private var panel: View? = null
     private var list: RecyclerView? = null
+    private var gridCleanup: (() -> Unit)? = null
     private var query: Job? = null
-    private var scrimAnim: ValueAnimator? = null
+    private var backdropController: BlurWindowBackdropController? = null
+    private var isQuickPanel: Boolean = false
     private var disposed = false
+    private val closing get() = disposed || backdropController?.isDismissing == true
     private val back = OnBackInvokedCallback { dismiss() }
     private var dispatcher: OnBackInvokedDispatcher? = null
 
     fun open(right: Boolean, anchorOffsetY: Int = 0) {
+        if (disposed || panel != null) return
         val colors = palette
         val density = context.resources.displayMetrics.density
         val bounds = surface.bounds
-        val statusBarH = systemDimen("status_bar_height", 32f)
-        val navBarH = systemDimen("navigation_bar_height", 24f)
+        val statusBarH = context.systemDimenPx("status_bar_height", 32f)
+        val navBarH = context.systemDimenPx("navigation_bar_height", 24f)
         val safeHeight = (bounds.height() - statusBarH - navBarH - (32f * density).roundToInt())
             .coerceAtLeast((200f * density).roundToInt())
         val maxDockHeight = min((460f * density).roundToInt(), safeHeight)
 
         val root = FrameLayout(context)
-        animateScrim(root, colors.scrimQuick, 160L)
 
         val dockWidth = context.resources.getDimensionPixelSize(R.dimen.picker_cell_width)
         val cardRadius = 24f * density
@@ -162,59 +216,90 @@ internal class AppPicker(
         val adapter = QuickDockAdapter(colors)
         items.adapter = adapter
 
+        val slideOffset = (if (right) 20f else -20f) * density
         card.alpha = 0f
         card.scaleX = 0.92f
         card.scaleY = 0.92f
-        card.translationX = (if (right) 20f else -20f) * density
+        card.translationX = slideOffset
         if (!show(root, items, quick = true)) return
-        card.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationX(0f)
-            .setDuration(210L)
-            .setInterpolator(SidebarPalette.EASE_EXPRESSIVE)
-            .start()
+        isQuickPanel = true
+        val controller = BlurWindowBackdropController(
+            scrimView = root,
+            scrimColor = colors.scrimQuick,
+            maxBlurRadiusPx = 0,
+            onBlurRadiusChanged = {},
+            onProgress = { p ->
+                card.alpha = (p / 0.75f).coerceIn(0f, 1f)
+                val scale = 0.92f + 0.08f * p
+                card.scaleX = scale
+                card.scaleY = scale
+                card.translationX = (1f - p) * slideOffset
+            }
+        )
+        backdropController = controller
+        controller.animateEnter(BlurOverlayMotion.QUICK_ENTER_DURATION_MS)
 
         query = scope.launch(onQueryFailure) {
-            val favorites = WindowPreferences(context).favorites()
+            val favorites = AppSelectionRepository(context).favorites()
             val targets = catalog.favorites(favorites).map { it.second }
             if (panel === root) adapter.insert(targets)
         }
     }
 
     private fun showAll() {
+        if (closing || !isQuickPanel) return
         clearPanel()
         val colors = palette
         val density = context.resources.displayMetrics.density
         val bounds = surface.bounds
         val wide = bounds.width() > bounds.height()
-        val statusBarH = systemDimen("status_bar_height", 32f)
-        val navBarH = systemDimen("navigation_bar_height", 24f)
-        val cardRadius = 24f * density
-        val hairline = (0.85f * density).roundToInt().coerceAtLeast(1)
+        val statusBarH = context.systemDimenPx("status_bar_height", 32f)
+        val navBarH = context.systemDimenPx("navigation_bar_height", 24f)
+        val cardRadius = 28f * density
+        val hairline = (0.75f * density).roundToInt().coerceAtLeast(1)
+        val focusStroke = (1.25f * density).roundToInt().coerceAtLeast(hairline + 1)
+        val blurBehind = surface.supportsBlurBehind
+        val cardFill = if (blurBehind) colors.sheetSurface else colors.card
+        val scrimTarget = if (blurBehind) {
+            SidebarPalette.withAlpha(colors.scrimSheet, if (colors.isDark) 0.44f else 0.36f)
+        } else {
+            colors.scrimSheet
+        }
 
+        val maxBlurPx = if (blurBehind) {
+            (BlurOverlayMotion.DEFAULT_BLUR_BEHIND_DP * density).roundToInt()
+        } else {
+            0
+        }
         val root = FrameLayout(context)
-        animateScrim(root, colors.scrimSheet, 180L)
 
         val content = inflater.inflate(R.layout.view_picker_grid, root, false).apply {
             isClickable = true
             isFocusable = false
-            background = roundedBackground(colors.card, cardRadius, hairline, colors.controlBorder)
-            elevation = 16f * density
+            background = frostedSheetBackground(
+                fillColor = cardFill,
+                topSheenColor = colors.sheetSheen,
+                radiusPx = cardRadius,
+                strokeWidthPx = hairline,
+                strokeColor = colors.sheetRim,
+                isDark = colors.isDark,
+            )
+            elevation = 22f * density
+            outlineAmbientShadowColor = colors.shadowSpot
+            outlineSpotShadowColor = colors.shadowSpot
             applyRoundedOutline(this, cardRadius)
         }
 
         val width = if (wide) {
-            min((560f * density).roundToInt(), ((bounds.width() - (64f * density).roundToInt()) * 0.66f).roundToInt())
+            min((600f * density).roundToInt(), ((bounds.width() - (56f * density).roundToInt()) * 0.68f).roundToInt())
         } else {
-            min((368f * density).roundToInt(), bounds.width() - (32f * density).roundToInt())
+            min((384f * density).roundToInt(), bounds.width() - (28f * density).roundToInt())
         }.coerceAtLeast((260f * density).roundToInt())
 
         val height = if (wide) {
             (bounds.height() - statusBarH - navBarH - (24f * density).roundToInt())
         } else {
-            min((620f * density).roundToInt(), ((bounds.height() - statusBarH - navBarH) * 0.78f).roundToInt())
+            min((650f * density).roundToInt(), ((bounds.height() - statusBarH - navBarH) * 0.80f).roundToInt())
         }.coerceAtLeast((280f * density).roundToInt())
 
         val cardLp = FrameLayout.LayoutParams(width, height, Gravity.CENTER).apply {
@@ -223,57 +308,114 @@ internal class AppPicker(
         }
         root.addView(content, cardLp)
 
-        // Theme header, badge, close button, search box, empty view, loading spinner & index bar
+        // Theme header, badge, close button, search box, edge fades, empty state, spinner & index bar
         val titleView = content.findViewById<TextView>(R.id.picker_title)
         titleView.setTextColor(colors.textPrimary)
 
         val countBadge = content.findViewById<TextView>(R.id.picker_count_badge).apply {
             setTextColor(colors.onAccentContainer)
-            background = roundedBackground(colors.accentContainer, 10f * density)
+            background = roundedBackground(colors.accentContainer, 999f * density)
         }
 
         content.findViewById<ImageButton>(R.id.picker_close_btn).apply {
-            val bg = roundedBackground(colors.control, 16f * density)
+            val bg = roundedBackground(colors.control, 18f * density, hairline, colors.controlBorder)
             background = bg
             setColorFilter(colors.textSecondary)
             attachPressScale(this, pressedScale = 0.90f, pressOverlay = bg, normalColor = colors.control, pressedColor = colors.controlBorder)
             setOnClickListener { dismiss() }
         }
 
-        content.findViewById<View>(R.id.picker_search_box).apply {
-            background = roundedBackground(colors.control, 16f * density, hairline, colors.controlBorder)
+        val searchFill = SidebarPalette.withAlpha(colors.control, if (colors.isDark) 0.78f else 0.80f)
+        val searchBg = roundedBackground(searchFill, 23f * density, hairline, colors.controlBorder)
+        content.findViewById<View>(R.id.picker_search_box).background = searchBg
+        val searchIcon = content.findViewById<ImageView>(R.id.picker_search_icon).apply {
+            setColorFilter(colors.textSecondary)
         }
-        content.findViewById<ImageView>(R.id.picker_search_icon).setColorFilter(colors.textSecondary)
+        val accentFocusColor = SidebarPalette.withAlpha(colors.accent, 0.72f)
         val searchInput = content.findViewById<EditText>(R.id.picker_search_input).apply {
             setTextColor(colors.textPrimary)
-            setHintTextColor(colors.textSecondary)
+            setHintTextColor(SidebarPalette.withAlpha(colors.textSecondary, 0.72f))
+            setOnFocusChangeListener { _, hasFocus ->
+                searchBg.setStroke(
+                    if (hasFocus) focusStroke else hairline,
+                    if (hasFocus) accentFocusColor else colors.controlBorder,
+                )
+                searchIcon.setColorFilter(if (hasFocus) colors.accent else colors.textSecondary)
+            }
         }
         val searchClear = content.findViewById<ImageButton>(R.id.picker_search_clear).apply {
+            val clearFill = SidebarPalette.withAlpha(colors.controlBorder, 0.55f)
+            val bg = roundedBackground(clearFill, 14f * density)
+            background = bg
             setColorFilter(colors.textSecondary)
+            attachPressScale(this, pressedScale = 0.88f, pressOverlay = bg, normalColor = clearFill, pressedColor = colors.pressOverlay)
             setOnClickListener { searchInput.text?.clear() }
         }
+
+        val liveBlur = context.getSharedPreferences(PrefKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(PrefKeys.LIVE_BLUR, true)
+        val blurSource = content.findViewById<BlurBackdropSourceView>(R.id.picker_blur_source)
+        val blurTop = content.findViewById<BlurGlassEdgeView>(R.id.picker_blur_top).apply {
+            bind(
+                source = blurSource,
+                top = true,
+                baseColor = cardFill,
+                isDark = colors.isDark,
+                spec = BlurEdgePresets.OverlayTop,
+                liveBlur = liveBlur
+            )
+        }
+        val blurBottom = content.findViewById<BlurGlassEdgeView>(R.id.picker_blur_bottom).apply {
+            bind(
+                source = blurSource,
+                top = false,
+                baseColor = cardFill,
+                isDark = colors.isDark,
+                spec = BlurEdgePresets.ListEdge,
+                liveBlur = liveBlur
+            )
+            applyListEdgeHeight()
+        }
+        val topChrome = content.findViewById<View>(R.id.picker_top_chrome)
 
         val loadingView = content.findViewById<ProgressBar>(R.id.picker_loading).apply {
             indeterminateTintList = ColorStateList.valueOf(colors.accent)
         }
-        val emptyView = content.findViewById<TextView>(R.id.picker_empty).apply {
-            setTextColor(colors.textSecondary)
-        }
-        val indexBar = content.findViewById<AlphabetIndexBarView>(R.id.picker_index_bar).apply {
-            applyPalette(
-                accent = colors.accent,
-                onAccent = colors.onAccent,
-                textIdle = colors.textSecondary,
-                textActive = colors.textPrimary,
-            )
-        }
-        val scrubBubble = content.findViewById<TextView>(R.id.picker_scrub_bubble).apply {
-            background = roundedBackground(colors.accentContainer, 22f * density)
-            setTextColor(colors.onAccentContainer)
-            elevation = 6f * density
-        }
+        val emptyState = content.findViewById<View>(R.id.picker_empty_state)
+        content.findViewById<View>(R.id.picker_empty_icon_wrap).background =
+            roundedBackground(colors.control, 24f * density)
+        content.findViewById<ImageView>(R.id.picker_empty_icon)
+            .setColorFilter(SidebarPalette.withAlpha(colors.textSecondary, 0.75f))
+        content.findViewById<TextView>(R.id.picker_empty).setTextColor(colors.textSecondary)
+
 
         val items = content.findViewById<RecyclerView>(R.id.picker_grid)
+        val fadeThreshold = (18f * density).coerceAtLeast(1f)
+        var bottomRevealed = false
+        fun updateEdgeBlur(animateBottom: Boolean = false) {
+            val offset = items.computeVerticalScrollOffset()
+            val topProgress = if (!items.canScrollVertically(-1)) {
+                0f
+            } else {
+                (offset / fadeThreshold).coerceIn(0f, 1f)
+            }
+            val bottomProgress = if (!items.canScrollVertically(1)) {
+                0f
+            } else {
+                val remaining = items.computeVerticalScrollRange() - items.computeVerticalScrollExtent() - offset
+                (remaining / fadeThreshold).coerceIn(0f, 1f)
+            }
+            blurTop.setProgress(topProgress)
+            if (animateBottom && !bottomRevealed && bottomProgress > 0f) {
+                bottomRevealed = true
+                blurBottom.animateProgress(bottomProgress, 160L)
+            } else {
+                if (bottomProgress > 0f) bottomRevealed = true
+                blurBottom.setProgress(bottomProgress)
+            }
+            blurSource.invalidateBackdrop()
+        }
+
         val cardWidthDp = width / density
         val spanCount = when {
             wide -> 5
@@ -282,95 +424,96 @@ internal class AppPicker(
         }
         val grid = GridLayoutManager(context, spanCount)
         items.layoutManager = grid
+        val alphabet = AppAlphabetIndex(content, colors, items, grid) { updateEdgeBlur() }
+        gridCleanup = {
+            alphabet.unbind()
+            blurTop.unbind()
+            blurBottom.unbind()
+        }
+
+        topChrome.addOnLayoutChangeListener { _, _, topPx, _, bottomPx, _, _, _, _ ->
+            val chromeH = bottomPx - topPx
+            if (chromeH <= 0) return@addOnLayoutChangeListener
+            val targetTopPad = chromeH + (6f * density).roundToInt()
+            if (items.paddingTop != targetTopPad) {
+                items.setPaddingRelative(items.paddingStart, targetTopPad, items.paddingEnd, items.paddingBottom)
+            }
+            blurTop.syncWithHeaderHeight(chromeH)
+            alphabet.alignTop(targetTopPad)
+        }
+
 
         content.alpha = 0f
         content.scaleX = 0.94f
         content.scaleY = 0.94f
         content.translationY = 14f * density
         if (!show(root, items, quick = false)) return
-        content.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationY(0f)
-            .setDuration(220L)
-            .setInterpolator(SidebarPalette.EASE_EXPRESSIVE)
-            .start()
+        isQuickPanel = false
+        val controller = BlurWindowBackdropController(
+            scrimView = root,
+            scrimColor = scrimTarget,
+            maxBlurRadiusPx = maxBlurPx,
+            onBlurRadiusChanged = { radiusPx -> surface.updateBlurBehind(root, radiusPx) },
+            onProgress = { p ->
+                content.alpha = (p / 0.78f).coerceIn(0f, 1f)
+                val scale = 0.94f + 0.06f * p
+                content.scaleX = scale
+                content.scaleY = scale
+                content.translationY = (1f - p) * 14f * density
+            }
+        )
+        backdropController = controller
+        controller.animateEnter(BlurOverlayMotion.ENTER_DURATION_MS)
 
         query = scope.launch(onQueryFailure) {
             val entries = catalog.all()
             val index = withContext(Dispatchers.Default) { LetterIndex(entries) { it.label } }
             if (panel !== root) return@launch
             loadingView.visibility = View.GONE
-            countBadge.text = index.rows.size.toString()
+            countBadge.alpha = 0f
             countBadge.visibility = View.VISIBLE
+            countBadge.animate()
+                .alpha(1f)
+                .setDuration(160L)
+                .setInterpolator(SidebarPalette.EASE_EXPRESSIVE)
+                .start()
 
             val adapter = GridAdapter(colors, index.rows)
+            items.itemAnimator = null
+            items.alpha = 0f
             items.adapter = adapter
-            emptyView.visibility = if (index.rows.isEmpty()) View.VISIBLE else View.GONE
+            items.animate()
+                .alpha(1f)
+                .setDuration(150L)
+                .setInterpolator(SidebarPalette.EASE_EXPRESSIVE)
+                .start()
 
-            indexBar.setOnLetterSelectedListener { letter ->
-                val position = index.position(letter)
-                if (position >= 0) grid.scrollToPositionWithOffset(position, 0)
-            }
-            indexBar.setOnScrubStateChangedListener { letter, yFraction ->
-                if (letter == null) {
-                    scrubBubble.visibility = View.GONE
-                } else {
-                    scrubBubble.text = letter
-                    scrubBubble.visibility = View.VISIBLE
-                    val barH = indexBar.height.coerceAtLeast(1)
-                    val bubbleH = (44f * density).roundToInt()
-                    val desiredY = indexBar.top + (barH * yFraction).roundToInt() - bubbleH / 2
-                    val maxTop = (indexBar.bottom - bubbleH).coerceAtLeast(indexBar.top)
-                    scrubBubble.translationY = desiredY.coerceIn(indexBar.top, maxTop).toFloat()
+            alphabet.bind(index)
+
+            var previous: String? = null
+            fun filter(text: CharSequence?) {
+                val raw = text?.toString()?.trim().orEmpty()
+                if (raw.equals(previous, ignoreCase = true)) return
+                previous = raw
+                searchClear.visibility = if (raw.isEmpty()) View.GONE else View.VISIBLE
+                alphabet.setFiltering(raw.isNotEmpty())
+                val filtered = if (raw.isEmpty()) index.rows else index.rows.filter {
+                    it.label.contains(raw, ignoreCase = true) || it.packageName.contains(raw, ignoreCase = true)
+                }
+                adapter.replace(filtered)
+                countBadge.text = context.getString(R.string.picker_app_count, filtered.size)
+                emptyState.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+                items.post {
+                    if (panel !== root) return@post
+                    updateEdgeBlur(animateBottom = !bottomRevealed)
+                    alphabet.syncActiveLetter()
                 }
             }
 
-            searchInput.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable?) {
-                    val raw = s?.toString()?.trim().orEmpty()
-                    searchClear.visibility = if (raw.isEmpty()) View.GONE else View.VISIBLE
-                    indexBar.visibility = if (raw.isEmpty()) View.VISIBLE else View.GONE
-                    if (raw.isNotEmpty()) scrubBubble.visibility = View.GONE
-                    val filtered = if (raw.isEmpty()) {
-                        index.rows
-                    } else {
-                        index.rows.filter {
-                            it.label.contains(raw, ignoreCase = true) ||
-                                it.packageName.contains(raw, ignoreCase = true)
-                        }
-                    }
-                    adapter.replace(filtered)
-                    countBadge.text = filtered.size.toString()
-                    emptyView.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
-                }
-            })
+            // The field is already editable while LauncherApps and the ICU index load.
+            filter(searchInput.text)
+            searchInput.doAfterTextChanged { filter(it) }
         }
-    }
-
-    private fun animateScrim(root: FrameLayout, targetColor: Int, durationMs: Long) {
-        scrimAnim?.cancel()
-        val endAlpha = Color.alpha(targetColor)
-        val rgb = targetColor and 0x00FFFFFF
-        root.setBackgroundColor(rgb)
-        scrimAnim = ValueAnimator.ofInt(0, endAlpha).apply {
-            duration = durationMs
-            interpolator = SidebarPalette.EASE_EXPRESSIVE
-            addUpdateListener {
-                val a = it.animatedValue as Int
-                root.setBackgroundColor((a shl 24) or rgb)
-            }
-            start()
-        }
-    }
-
-    private fun systemDimen(name: String, fallbackDp: Float): Int {
-        val id = context.resources.getIdentifier(name, "dimen", "android")
-        return if (id > 0) context.resources.getDimensionPixelSize(id)
-        else (fallbackDp * context.resources.displayMetrics.density).roundToInt()
     }
 
     private fun show(root: View, items: RecyclerView, quick: Boolean): Boolean {
@@ -397,8 +540,10 @@ internal class AppPicker(
     }
 
     private fun clearPanel() {
-        scrimAnim?.cancel()
-        scrimAnim = null
+        backdropController?.cancel()
+        backdropController = null
+        gridCleanup?.invoke()
+        gridCleanup = null
         dispatcher?.unregisterOnBackInvokedCallback(back)
         dispatcher = null
         query?.cancel()
@@ -417,23 +562,53 @@ internal class AppPicker(
     }
 
     private fun dismiss() {
-        if (disposed) return
-        dispose()
-        onDismiss()
+        if (closing) return
+        val controller = backdropController
+        if (!surface.animatesDismiss || controller == null) {
+            dispose()
+            onDismiss()
+            return
+        }
+        dispatcher?.unregisterOnBackInvokedCallback(back)
+        dispatcher = null
+        query?.cancel()
+        query = null
+        panel?.let { root ->
+            val imm = context.getSystemService(InputMethodManager::class.java)
+            root.findFocus()?.let { focused -> imm?.hideSoftInputFromWindow(focused.windowToken, 0) }
+                ?: imm?.hideSoftInputFromWindow(root.windowToken, 0)
+            root.isClickable = false
+            root.isEnabled = false
+            root.setOnClickListener(null)
+            if (root is ViewGroup) {
+                for (i in 0 until root.childCount) {
+                    val child = root.getChildAt(i)
+                    child.isClickable = false
+                    child.isEnabled = false
+                }
+            }
+        }
+        val exitDuration = if (isQuickPanel) {
+            BlurOverlayMotion.QUICK_EXIT_DURATION_MS
+        } else {
+            BlurOverlayMotion.EXIT_DURATION_MS
+        }
+        controller.animateExit(exitDuration) {
+            dispose()
+            onDismiss()
+        }
     }
 
     private fun edit(route: String) {
+        if (closing || !isQuickPanel) return
         context.startActivity(MainActivity.createRouteIntent(context, route))
         dismiss()
     }
 
     private fun launch(target: LaunchTarget) {
-        context.startService(
-            Intent(context, WindowCommandService::class.java)
-                .setAction(WindowCommandService.ACTION_OPEN_WINDOW)
-                .putExtra(Intent.EXTRA_USER, target.userId)
-                .putExtra(Intent.EXTRA_COMPONENT_NAME, target.activity.componentName)
-        )
+        // A list child can receive an already posted click during the exit animation.
+        if (closing) return
+        WindowClient.openWindow(WindowOpenRequest(target.activity.componentName, target.userId))
         dismiss()
     }
 
@@ -446,20 +621,33 @@ internal class AppPicker(
         val bottomDivider: View,
     ) : RecyclerView.ViewHolder(root)
 
-    private class DockAppHolder(
-        val root: LinearLayout,
-        val icon: ImageView,
-        val label: TextView,
-        val profileDot: View,
-        var load: Job? = null,
-    ) : RecyclerView.ViewHolder(root) {
+    /** Both layouts show the same app. The dock uses a dot, the grid a profile label. */
+    private inner class AppHolder(
+        view: View,
+        private val icon: ImageView,
+        private val label: TextView,
+        private val profile: View,
+    ) : RecyclerView.ViewHolder(view) {
+        private var load: Job? = null
+
+        fun bind(target: LaunchTarget) {
+            reset()
+            label.text = target.label
+            val badge = if (target.userId == 0) null else context.getString(R.string.profile_badge, target.userId)
+            if (profile is TextView) profile.text = badge
+            profile.visibility = if (badge == null) View.GONE else View.VISIBLE
+            itemView.contentDescription = if (badge == null) target.label else "${target.label} · $badge"
+            load = scope.launch { icons.load(target)?.let { icon.setImageBitmap(it) } }
+            itemView.setOnClickListener { launch(target) }
+        }
+
         fun reset() {
             load?.cancel()
             load = null
             icon.setImageDrawable(null)
-            root.setOnClickListener(null)
-            root.setOnLongClickListener(null)
-            root.isLongClickable = false
+            itemView.setOnClickListener(null)
+            itemView.setOnLongClickListener(null)
+            itemView.isLongClickable = false
         }
     }
 
@@ -570,11 +758,11 @@ internal class AppPicker(
             }
             root.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             attachPressScale(root, pressedScale = 0.92f)
-            return DockAppHolder(root, icon, label, dot)
+            return AppHolder(root, icon, label, dot)
         }
 
         override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
-            if (holder is DockAppHolder) holder.reset()
+            if (holder is AppHolder) holder.reset() else holder.itemView.setOnClickListener(null)
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
@@ -597,82 +785,55 @@ internal class AppPicker(
                 return
             }
 
-            holder as DockAppHolder
-            holder.reset()
-            val target = entries[position - 1]
-            holder.label.text = target.label
-            holder.profileDot.visibility = if (target.userId == 0) View.GONE else View.VISIBLE
-            holder.root.contentDescription = if (target.userId == 0) target.label
-            else "${target.label} · ${context.getString(R.string.profile_badge)}${target.userId}"
-            holder.load = scope.launch {
-                icons.load(target)?.let { holder.icon.setImageBitmap(it) }
-            }
-            holder.root.setOnClickListener { launch(target) }
-            holder.root.setOnLongClickListener {
+            (holder as AppHolder).bind(entries[position - 1])
+            holder.itemView.setOnLongClickListener {
                 edit(MainActivity.ROUTE_SORT_APPS)
                 true
             }
         }
     }
 
-    private class GridHolder(view: View) : RecyclerView.ViewHolder(view) {
-        val image: ImageView = view.findViewById(R.id.picker_app_icon)
-        val title: TextView = view.findViewById(R.id.picker_app_label)
-        val badge: TextView = view.findViewById(R.id.picker_profile_badge)
-        var load: Job? = null
-
-        fun reset() {
-            load?.cancel()
-            load = null
-            image.setImageDrawable(null)
-            itemView.setOnClickListener(null)
-        }
-    }
-
     private inner class GridAdapter(
         private val colors: SidebarPalette,
         private var entries: List<LaunchTarget>,
-    ) : RecyclerView.Adapter<GridHolder>() {
+    ) : RecyclerView.Adapter<AppHolder>() {
         private val density = context.resources.displayMetrics.density
 
         fun replace(next: List<LaunchTarget>) {
+            if (entries === next) return
+            // Both lists are slices of the same immutable catalog. Keep unchanged
+            // holders and their icon requests, including when two queries match identically.
+            val common = min(entries.size, next.size)
+            var first = 0
+            while (first < common && entries[first] === next[first]) first++
+            var tail = 0
+            while (tail < common - first && entries[entries.lastIndex - tail] === next[next.lastIndex - tail]) tail++
+            val removed = entries.size - first - tail
+            val added = next.size - first - tail
             entries = next
-            notifyDataSetChanged()
+            if (removed > 0) notifyItemRangeRemoved(first, removed)
+            if (added > 0) notifyItemRangeInserted(first, added)
         }
 
         override fun getItemCount() = entries.size
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GridHolder {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppHolder {
             val view = inflater.inflate(R.layout.item_picker_app, parent, false)
-            val holder = GridHolder(view)
-            holder.title.setTextColor(colors.textPrimary)
-            holder.badge.setTextColor(colors.onAccentContainer)
-            holder.badge.background = roundedBackground(colors.accentContainer, 6f * density)
-            val overlay = roundedBackground(Color.TRANSPARENT, 16f * density)
+            val title = view.findViewById<TextView>(R.id.picker_app_label)
+            val badge = view.findViewById<TextView>(R.id.picker_profile_badge)
+            title.setTextColor(SidebarPalette.withAlpha(colors.textPrimary, 0.94f))
+            val badgeStroke = (1.5f * density).roundToInt().coerceAtLeast(1)
+            badge.setTextColor(colors.onAccent)
+            badge.background = roundedBackground(colors.accent, 999f * density, badgeStroke, colors.card)
+            val overlay = roundedBackground(Color.TRANSPARENT, 18f * density)
             view.background = overlay
-            attachPressScale(view, pressedScale = 0.93f, pressOverlay = overlay, pressedColor = colors.pressOverlay)
-            return holder
+            attachPressScale(view, pressedScale = 0.92f, pressOverlay = overlay, pressedColor = colors.pressOverlay)
+            return AppHolder(view, view.findViewById(R.id.picker_app_icon), title, badge)
         }
 
-        override fun onViewRecycled(holder: GridHolder) = holder.reset()
+        override fun onViewRecycled(holder: AppHolder) = holder.reset()
 
-        override fun onBindViewHolder(holder: GridHolder, position: Int) {
-            holder.reset()
-            val target = entries[position]
-            holder.title.text = target.label
-            if (target.userId != 0) {
-                holder.badge.text = "${context.getString(R.string.profile_badge)}${target.userId}"
-                holder.badge.visibility = View.VISIBLE
-            } else {
-                holder.badge.visibility = View.GONE
-            }
-            holder.itemView.contentDescription = if (target.userId == 0) target.label
-            else "${target.label} · ${context.getString(R.string.profile_badge)}${target.userId}"
-            holder.load = scope.launch {
-                icons.load(target)?.let { holder.image.setImageBitmap(it) }
-            }
-            holder.itemView.setOnClickListener { launch(target) }
-        }
+        override fun onBindViewHolder(holder: AppHolder, position: Int) = holder.bind(entries[position])
     }
 
     companion object {

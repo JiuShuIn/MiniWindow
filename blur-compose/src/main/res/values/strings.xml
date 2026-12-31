@@ -1,0 +1,5 @@
+<resources>
+    <string name="blur_advanced_options">Advanced options</string>
+    <string name="blur_cancel">Cancel</string>
+    <string name="blur_navigate_back">Back</string>
+</resources>

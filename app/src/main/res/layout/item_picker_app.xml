@@ -2,37 +2,49 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:paddingHorizontal="4dp"
-    android:paddingVertical="8dp">
+    android:paddingHorizontal="6dp"
+    android:paddingVertical="10dp">
 
-    <ImageView
-        android:id="@+id/picker_app_icon"
-        android:layout_width="@dimen/picker_icon_size"
-        android:layout_height="@dimen/picker_icon_size"
-        android:importantForAccessibility="no"
-        android:scaleType="fitCenter" />
+    <FrameLayout
+        android:layout_width="56dp"
+        android:layout_height="54dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <ImageView
+            android:id="@+id/picker_app_icon"
+            android:layout_width="@dimen/picker_icon_size"
+            android:layout_height="@dimen/picker_icon_size"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/picker_profile_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="5dp"
+            android:paddingVertical="1dp"
+            android:textSize="8.5sp"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/picker_app_label"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="7dp"
         android:ellipsize="end"
+        android:fontFamily="sans-serif"
         android:gravity="center"
         android:maxLines="1"
         android:paddingHorizontal="2dp"
         android:textColor="@color/color_text"
         android:textSize="@dimen/picker_label_size" />
-
-    <TextView
-        android:id="@+id/picker_profile_badge"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:paddingHorizontal="5dp"
-        android:paddingVertical="1dp"
-        android:textSize="9sp"
-        android:visibility="gone" />
 </LinearLayout>

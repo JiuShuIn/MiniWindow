@@ -1,0 +1,42 @@
+---
+interface Props {
+  idSuffix: string;
+  class?: string;
+}
+
+const { idSuffix, class: className = 'w-7 h-7' } = Astro.props;
+const linId = `mw-lin-${idSuffix}`;
+const radId = `mw-rad-${idSuffix}`;
+---
+
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="24 24 60 60"
+  class={className}
+  aria-hidden="true"
+>
+  <defs>
+    <linearGradient id={linId} x1="30" y1="68" x2="76" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C2DBFF" />
+      <stop offset="32%" stop-color="#7CACF8" />
+      <stop offset="68%" stop-color="#4285F4" />
+      <stop offset="100%" stop-color="#1A73E8" />
+    </linearGradient>
+    <radialGradient id={radId} cx="72" cy="62" r="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#174EA6" stop-opacity="0.87" />
+      <stop offset="50%" stop-color="#1A73E8" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#1A73E8" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="24" y="24" width="60" height="60" rx="16" fill="#FFFFFF" stroke="rgba(15,23,42,0.08)" stroke-width="1" />
+  <path
+    fill-rule="evenodd"
+    fill={`url(#${linId})`}
+    d="M43,36 H65 A12,12 0 0 1 77,48 A2,2 0 0 1 75,50 H71 A2,2 0 0 1 69,48 A4,4 0 0 0 65,44 H43 A4,4 0 0 0 39,48 V60 A4,4 0 0 0 43,64 H49 A2,2 0 0 1 51,66 V70 A2,2 0 0 1 49,72 H43 A12,12 0 0 1 31,60 V48 A12,12 0 0 1 43,36 Z M60.5,54 H71.5 A5.5,5.5 0 0 1 77,59.5 V66.5 A5.5,5.5 0 0 1 71.5,72 H60.5 A5.5,5.5 0 0 1 55,66.5 V59.5 A5.5,5.5 0 0 1 60.5,54 Z"
+  />
+  <path
+    fill-rule="evenodd"
+    fill={`url(#${radId})`}
+    d="M43,36 H65 A12,12 0 0 1 77,48 A2,2 0 0 1 75,50 H71 A2,2 0 0 1 69,48 A4,4 0 0 0 65,44 H43 A4,4 0 0 0 39,48 V60 A4,4 0 0 0 43,64 H49 A2,2 0 0 1 51,66 V70 A2,2 0 0 1 49,72 H43 A12,12 0 0 1 31,60 V48 A12,12 0 0 1 43,36 Z M60.5,54 H71.5 A5.5,5.5 0 0 1 77,59.5 V66.5 A5.5,5.5 0 0 1 71.5,72 H60.5 A5.5,5.5 0 0 1 55,66.5 V59.5 A5.5,5.5 0 0 1 60.5,54 Z"
+  />
+</svg>

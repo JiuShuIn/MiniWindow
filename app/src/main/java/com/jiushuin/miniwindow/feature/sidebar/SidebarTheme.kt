@@ -3,16 +3,11 @@ package com.jiushuin.miniwindow.feature.sidebar
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -20,22 +15,25 @@ import android.view.ViewOutlineProvider
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import androidx.core.content.ContextCompat
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Dynamic Material 3 Expressive + blur-compose design tokens for overlay sidebar & app picker.
- * Mirrors blur-compose/src/main/java/blur/compose/Theme.kt light/dark surface tiers and fallbacks.
+ * Mirrors blur-compose/src/main/java/blur/compose/BlurTheme.kt light/dark surface tiers and fallbacks.
  */
 internal data class SidebarPalette(
     val isDark: Boolean,
     val canvas: Int,
     val card: Int,
     val cardTranslucent: Int,
+    val sheetSurface: Int,
+    val sheetRim: Int,
+    val sheetSheen: Int,
     val control: Int,
     val controlBorder: Int,
     val divider: Int,
+    val indexTrack: Int,
+    val indexTrackActive: Int,
     val textPrimary: Int,
     val textSecondary: Int,
     val accent: Int,
@@ -44,6 +42,7 @@ internal data class SidebarPalette(
     val onAccentContainer: Int,
     val scrimQuick: Int,
     val scrimSheet: Int,
+    val shadowSpot: Int,
     val handleFill: Int,
     val handleRim: Int,
     val handleGlow: Int,
@@ -78,9 +77,14 @@ internal data class SidebarPalette(
                     canvas = n1_900,
                     card = cardBase,
                     cardTranslucent = withAlpha(cardBase, 0.90f),
+                    sheetSurface = withAlpha(cardBase, 0.91f),
+                    sheetRim = 0x24FFFFFF,
+                    sheetSheen = 0xFFFFFFFF.toInt(),
                     control = controlBase,
-                    controlBorder = withAlpha(n2_700, 0.65f),
-                    divider = withAlpha(n2_700, 0.55f),
+                    controlBorder = withAlpha(n2_700, 0.52f),
+                    divider = withAlpha(n2_700, 0.44f),
+                    indexTrack = withAlpha(controlBase, 0.56f),
+                    indexTrackActive = withAlpha(controlBase, 0.90f),
                     textPrimary = n1_100,
                     textSecondary = n2_200,
                     accent = a1_200,
@@ -89,6 +93,7 @@ internal data class SidebarPalette(
                     onAccentContainer = a1_100,
                     scrimQuick = 0x2E000000,
                     scrimSheet = 0x66000000,
+                    shadowSpot = 0x66000000,
                     handleFill = 0xD9F0F4FA.toInt(),
                     handleRim = 0x52FFFFFF,
                     handleGlow = 0x4D000000,
@@ -106,15 +111,20 @@ internal data class SidebarPalette(
                 val a1_900 = sysColor(android.R.color.system_accent1_900, 0xFF001A43.toInt())
 
                 val cardBase = n1_10
-                val controlBase = blendArgb(n1_10, n1_100, 0.72f)
+                val controlBase = blendArgb(n1_10, n1_100, 0.62f)
                 SidebarPalette(
                     isDark = false,
                     canvas = n1_50,
                     card = cardBase,
                     cardTranslucent = withAlpha(cardBase, 0.92f),
+                    sheetSurface = withAlpha(cardBase, 0.94f),
+                    sheetRim = 0xD9FFFFFF.toInt(),
+                    sheetSheen = 0xFFFFFFFF.toInt(),
                     control = controlBase,
-                    controlBorder = withAlpha(n2_200, 0.62f),
-                    divider = withAlpha(n2_200, 0.68f),
+                    controlBorder = withAlpha(n2_200, 0.48f),
+                    divider = withAlpha(n2_200, 0.44f),
+                    indexTrack = withAlpha(controlBase, 0.72f),
+                    indexTrackActive = withAlpha(controlBase, 0.96f),
                     textPrimary = n1_900,
                     textSecondary = n2_600,
                     accent = a1_600,
@@ -123,6 +133,7 @@ internal data class SidebarPalette(
                     onAccentContainer = a1_900,
                     scrimQuick = 0x24000000,
                     scrimSheet = 0x58000000,
+                    shadowSpot = 0x28101828,
                     handleFill = 0xD9F8FAFF.toInt(),
                     handleRim = 0x45101828,
                     handleGlow = 0x33000000,
@@ -168,6 +179,30 @@ internal fun roundedBackground(
     if (strokeWidthPx > 0) {
         setStroke(strokeWidthPx, strokeColor)
     }
+}
+
+internal fun frostedSheetBackground(
+    fillColor: Int,
+    topSheenColor: Int,
+    radiusPx: Float,
+    strokeWidthPx: Int,
+    strokeColor: Int,
+    isDark: Boolean,
+): Drawable {
+    val topColor = SidebarPalette.blendArgb(fillColor, topSheenColor, if (isDark) 0.04f else 0.08f)
+    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topColor, fillColor)).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusPx
+    }
+    val rim = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(Color.TRANSPARENT)
+        cornerRadius = radiusPx
+        if (strokeWidthPx > 0) {
+            setStroke(strokeWidthPx, strokeColor)
+        }
+    }
+    return LayerDrawable(arrayOf(base, rim))
 }
 
 internal fun applyRoundedOutline(view: View, radiusPx: Float) {
@@ -222,67 +257,4 @@ internal fun attachPressScale(
         }
         false
     }
-}
-
-internal fun createAdaptiveRoundedIcon(
-    drawable: Drawable,
-    sizePx: Int,
-    radiusFraction: Float = 0.24f,
-): Bitmap {
-    val s = sizePx.coerceAtLeast(1)
-    val safeDrawable = drawable.constantState?.newDrawable()?.mutate() ?: drawable.mutate()
-    val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-    val outCanvas = Canvas(out)
-    val radius = s * radiusFraction
-    val srcRect = RectF(0f, 0f, s.toFloat(), s.toFloat())
-    val temp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-    val tempCanvas = Canvas(temp)
-
-    if (safeDrawable is AdaptiveIconDrawable) {
-        val inset = (s * AdaptiveIconDrawable.getExtraInsetFraction()).roundToInt()
-        val bg = safeDrawable.background
-        if (bg != null) {
-            bg.setBounds(-inset, -inset, s + inset, s + inset)
-            bg.draw(tempCanvas)
-        } else {
-            tempCanvas.drawColor(0xFFF4F6FA.toInt())
-        }
-        val fg = safeDrawable.foreground
-        if (fg != null) {
-            fg.setBounds(-inset, -inset, s + inset, s + inset)
-            fg.draw(tempCanvas)
-        }
-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        maskPaint.color = Color.WHITE
-        outCanvas.drawRoundRect(srcRect, radius, radius, maskPaint)
-        maskPaint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
-        outCanvas.drawBitmap(temp, 0f, 0f, maskPaint)
-        temp.recycle()
-        return out
-    }
-
-    safeDrawable.setBounds(0, 0, s, s)
-    safeDrawable.draw(tempCanvas)
-    val w = temp.width
-    val h = temp.height
-    val maxIdx = (min(w, h) - 1).coerceAtLeast(0)
-    val p1 = 1.coerceAtMost(maxIdx)
-    val p2 = (min(w, h) - 2).coerceAtLeast(0)
-    val opaqueCorners = (Color.alpha(temp.getPixel(p1, p1)) > 200) &&
-        (Color.alpha(temp.getPixel(p2, p1)) > 200) &&
-        (Color.alpha(temp.getPixel(p1, p2)) > 200) &&
-        (Color.alpha(temp.getPixel(p2, p2)) > 200)
-
-    if (opaqueCorners) {
-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        maskPaint.color = Color.WHITE
-        outCanvas.drawRoundRect(srcRect, radius, radius, maskPaint)
-        maskPaint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
-        outCanvas.drawBitmap(temp, 0f, 0f, maskPaint)
-        temp.recycle()
-        return out
-    }
-    outCanvas.drawBitmap(temp, Rect(0, 0, w, h), RectF(0f, 0f, max(w, 1).toFloat(), max(h, 1).toFloat()), null)
-    temp.recycle()
-    return out
 }

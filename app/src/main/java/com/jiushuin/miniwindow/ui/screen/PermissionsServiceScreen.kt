@@ -6,21 +6,29 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import blur.compose.BlurColors
+import blur.compose.BlurLayout
 import blur.compose.BlurPageList
 import blur.compose.CompactSwitchRow
 import blur.compose.ExpressiveModalRequest
@@ -31,8 +39,8 @@ import blur.compose.SettingsDivider
 import blur.compose.SettingsGroup
 import blur.compose.SettingsSubPageScaffold
 import blur.compose.TriggerRow
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
+import blur.compose.performBlurTick
+import com.jiushuin.miniwindow.R
 import com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService
 import com.jiushuin.miniwindow.platform.PermissionUtils
@@ -46,23 +54,37 @@ fun PermissionsServiceScreen(
     onFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val overlay = LocalOverlayController.current
     val semantic = BlurColors.semantic
     val xposedAnchor = "perm.xposed"
     val serviceTypeAnchor = "perm.serviceType"
+    val xposedScopeTitle = stringResource(R.string.perm_xposed_scope_title)
+    val keepAliveTypeTitle = stringResource(R.string.perm_keepalive_type)
 
     SettingsSubPageScaffold(
-        title = "保活与权限",
-        onNavigateBack = onBack
+        title = stringResource(R.string.perm_title),
+        onNavigateBack = onBack,
+        actions = {
+            IconButton(onClick = {
+                view.performBlurTick()
+                state.recheckService()
+                onFeedback(context.getString(R.string.common_status_refreshed))
+            }) {
+                Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.common_refresh_status))
+            }
+        }
     ) { insets ->
         BlurPageList(insets) {
             item("status") {
-                SettingsGroup("模块运行状态") {
+                SettingsGroup(stringResource(R.string.perm_group_status)) {
                     SettingNavRow(
-                        title = "Xposed 模块",
+                        title = stringResource(R.string.perm_xposed_title),
                         icon = Icons.Rounded.Extension,
                         iconTint = if (state.xposedActive) semantic.success else semantic.danger,
-                        badgeText = if (state.xposedActive) "已激活" else "未激活",
+                        badgeText = stringResource(
+                            if (state.xposedActive) R.string.home_status_active else R.string.home_status_inactive
+                        ),
                         badgeContainerColor = if (state.xposedActive) semantic.successContainer else semantic.dangerContainer,
                         badgeContentColor = if (state.xposedActive) semantic.onSuccessContainer else semantic.onDangerContainer,
                         anchorId = xposedAnchor,
@@ -71,11 +93,11 @@ fun PermissionsServiceScreen(
                             overlay.open(
                                 ExpressiveModalRequest(
                                     anchorId = xposedAnchor,
-                                    title = "Xposed 作用域"
+                                    title = xposedScopeTitle
                                 ) { dismiss ->
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Text(
-                                            text = "在 LSPosed / Vector 管理器中启用 MiniWindow，勾选以下作用域并重启设备：\n\n• android（系统框架）\n• com.android.systemui（系统界面）\n• MiniWindow（模块自身）\n• 系统桌面（NexusLauncher / Launcher3）",
+                                            text = stringResource(R.string.perm_xposed_scope_body),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -84,7 +106,7 @@ fun PermissionsServiceScreen(
                                             shape = CircleShape,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("知道了", maxLines = 1, softWrap = false)
+                                            Text(stringResource(R.string.perm_got_it), maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
@@ -93,26 +115,39 @@ fun PermissionsServiceScreen(
                     )
                     SettingsDivider()
                     SettingNavRow(
-                        title = "系统小窗服务",
-                        summary = "点击重新检测连接",
+                        title = stringResource(R.string.perm_service_title),
+                        summary = stringResource(R.string.perm_service_summary),
                         icon = Icons.Rounded.Hub,
                         iconTint = if (state.serviceConnected) semantic.success else semantic.warning,
-                        badgeText = if (state.serviceConnected) "已连接" else "未连接",
+                        badgeText = stringResource(
+                            if (state.serviceConnected) R.string.home_status_connected else R.string.home_status_disconnected
+                        ),
                         badgeContainerColor = if (state.serviceConnected) semantic.successContainer else semantic.warningContainer,
                         badgeContentColor = if (state.serviceConnected) semantic.onSuccessContainer else semantic.onWarningContainer,
                         onClick = {
                             val connected = state.recheckService()
-                            onFeedback(if (connected) "服务已连接" else "服务未连接，正在重试")
+                            onFeedback(
+                                context.getString(
+                                    if (connected) R.string.perm_service_connected_toast
+                                    else R.string.perm_service_disconnected_toast
+                                )
+                            )
                         }
                     )
                 }
             }
 
             item("keepalive") {
-                SettingsGroup("保活模式") {
+                SettingsGroup(stringResource(R.string.perm_group_keepalive)) {
                     TriggerRow(
-                        title = "保活服务类型",
-                        value = if (state.keepAliveMode == SidebarAccessibilityService.MODE_ID) "无障碍服务" else "前台通知服务",
+                        title = keepAliveTypeTitle,
+                        value = stringResource(
+                            if (state.keepAliveMode == SidebarAccessibilityService.MODE_ID) {
+                                R.string.perm_keepalive_accessibility
+                            } else {
+                                R.string.perm_keepalive_foreground
+                            }
+                        ),
                         modifier = Modifier.padding(12.dp),
                         anchorId = serviceTypeAnchor,
                         overlayController = overlay
@@ -120,21 +155,21 @@ fun PermissionsServiceScreen(
                         overlay.open(
                             ExpressiveModalRequest(
                                 anchorId = serviceTypeAnchor,
-                                title = "保活服务类型"
+                                title = keepAliveTypeTitle
                             ) { dismiss ->
                                 Column {
                                     RadioSettingRow(
-                                        title = "无障碍服务",
-                                        summary = "推荐，后台存活稳定性更高",
+                                        title = stringResource(R.string.perm_keepalive_accessibility),
+                                        summary = stringResource(R.string.perm_keepalive_accessibility_summary),
                                         selected = state.keepAliveMode == SidebarAccessibilityService.MODE_ID,
                                         enabled = true
                                     ) {
                                         if (PermissionUtils.isAccessibilitySettingsOn(context)) {
                                             context.stopService(Intent(context, SidebarForegroundService::class.java))
                                             state.updateKeepAliveMode(SidebarAccessibilityService.MODE_ID)
-                                            onFeedback("已切换为无障碍模式")
+                                            onFeedback(context.getString(R.string.perm_switched_accessibility))
                                         } else {
-                                            onFeedback("请先开启无障碍服务")
+                                            onFeedback(context.getString(R.string.perm_enable_accessibility_first))
                                             runCatching {
                                                 context.startActivity(
                                                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -145,8 +180,8 @@ fun PermissionsServiceScreen(
                                         dismiss()
                                     }
                                     RadioSettingRow(
-                                        title = "前台通知服务",
-                                        summary = "无需无障碍，通过常驻通知保活",
+                                        title = stringResource(R.string.perm_keepalive_foreground),
+                                        summary = stringResource(R.string.perm_keepalive_foreground_summary),
                                         selected = state.keepAliveMode == SidebarForegroundService.MODE_ID,
                                         enabled = true
                                     ) {
@@ -155,7 +190,7 @@ fun PermissionsServiceScreen(
                                         }
                                         if (PermissionUtils.isAccessibilitySettingsOn(context)) {
                                             state.requestPendingForegroundSwitch()
-                                            onFeedback("关闭无障碍后将自动切换为前台通知模式")
+                                            onFeedback(context.getString(R.string.perm_pending_foreground_switch))
                                             runCatching {
                                                 context.startActivity(
                                                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -164,12 +199,10 @@ fun PermissionsServiceScreen(
                                             }
                                         } else {
                                             state.updateKeepAliveMode(SidebarForegroundService.MODE_ID)
-                                            runCatching {
-                                                context.startForegroundService(
-                                                    Intent(context, SidebarForegroundService::class.java)
-                                                )
-                                            }
-                                            onFeedback("已切换为前台通知模式")
+                                            val accepted = SidebarForegroundService.ensureStarted(context)
+                                            onFeedback(context.getString(
+                                                if (accepted) R.string.perm_switched_foreground else R.string.require_foreground
+                                            ))
                                         }
                                         dismiss()
                                     }
@@ -177,10 +210,10 @@ fun PermissionsServiceScreen(
                             }
                         )
                     }
-                    SettingsDivider(insetStart = 16.dp)
+                    SettingsDivider(insetStart = BlurLayout.rowInset)
                     CompactSwitchRow(
-                        title = "从最近任务隐藏",
-                        subtitle = "在多任务视图中隐藏 MiniWindow 卡片",
+                        title = stringResource(R.string.perm_hide_recents),
+                        subtitle = stringResource(R.string.perm_hide_recents_subtitle),
                         checked = state.hideFromRecent,
                         onCheckedChange = { hidden ->
                             state.updateHideFromRecent(hidden)
@@ -191,11 +224,13 @@ fun PermissionsServiceScreen(
             }
 
             item("perms") {
-                SettingsGroup("系统权限") {
+                SettingsGroup(stringResource(R.string.perm_group_permissions)) {
                     SettingNavRow(
-                        title = "悬浮窗权限",
+                        title = stringResource(R.string.perm_overlay),
                         icon = Icons.Rounded.Layers,
-                        badgeText = if (state.overlayGranted) "已授权" else "未授权",
+                        badgeText = stringResource(
+                            if (state.overlayGranted) R.string.perm_granted else R.string.perm_not_granted
+                        ),
                         badgeContainerColor = if (state.overlayGranted) semantic.successContainer else semantic.warningContainer,
                         badgeContentColor = if (state.overlayGranted) semantic.onSuccessContainer else semantic.onWarningContainer,
                         showChevron = true,
@@ -212,9 +247,11 @@ fun PermissionsServiceScreen(
                     )
                     SettingsDivider()
                     SettingNavRow(
-                        title = "无障碍服务",
+                        title = stringResource(R.string.perm_accessibility),
                         icon = Icons.Rounded.AccessibilityNew,
-                        badgeText = if (state.accessibilityEnabled) "运行中" else "未开启",
+                        badgeText = stringResource(
+                            if (state.accessibilityEnabled) R.string.perm_running else R.string.perm_off
+                        ),
                         badgeContainerColor = if (state.accessibilityEnabled) semantic.successContainer else BlurColors.surfaces.control,
                         badgeContentColor = if (state.accessibilityEnabled) semantic.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         showChevron = true,
@@ -229,9 +266,11 @@ fun PermissionsServiceScreen(
                     )
                     SettingsDivider()
                     SettingNavRow(
-                        title = "通知使用权",
+                        title = stringResource(R.string.perm_notification_listener),
                         icon = Icons.Rounded.Notifications,
-                        badgeText = if (state.notificationListenerGranted) "已授权" else "可选",
+                        badgeText = stringResource(
+                            if (state.notificationListenerGranted) R.string.perm_granted else R.string.perm_optional
+                        ),
                         badgeContainerColor = if (state.notificationListenerGranted) semantic.successContainer else BlurColors.surfaces.control,
                         badgeContentColor = if (state.notificationListenerGranted) semantic.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         showChevron = true,

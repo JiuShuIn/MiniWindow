@@ -7,22 +7,22 @@ import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import de.robv.android.xposed.XposedHelpers
-import com.jiushuin.miniwindow.core.EdgePlacement
-import com.jiushuin.miniwindow.core.WindowBook
+import com.jiushuin.miniwindow.core.MiniWindowPlacement
+import com.jiushuin.miniwindow.core.WindowRegistry
 import com.jiushuin.miniwindow.core.WindowOptions
-import com.jiushuin.miniwindow.host.hook.HookReload
+import com.jiushuin.miniwindow.host.hook.TaskMigrationHook
 import com.jiushuin.miniwindow.host.hook.HostLog
 import com.jiushuin.miniwindow.host.window.WindowScene
 import kotlin.math.roundToInt
 
 internal val WindowScene.active get() = !isClosing && !isDestroyed
-internal val WindowScene.normal get() = active && !isHidden && !isFloating && !isExpandingToFullscreen
+internal val WindowScene.normal get() = active && !isHidden && !isMiniWindow && !isExpandingToFullscreen
 
 /** All mutations, including changes from the task stack and Binder, run on the WM UI thread. */
 internal object WindowRuntime {
-    val book = WindowBook<WindowScene>()
-    val hasActiveWindows get() = book.state.size != 0
-    val backTarget get() = book.state.focusTarget?.takeIf { it.normal }
+    val windowRegistry = WindowRegistry<WindowScene>()
+    val hasActiveWindows get() = windowRegistry.state.size != 0
+    val backTarget get() = windowRegistry.state.focusTarget?.takeIf { it.normal }
 
     @Volatile var ready = false
         private set
@@ -31,25 +31,40 @@ internal object WindowRuntime {
         private set
     private var lastInteraction = 0L
     private val transfers = mutableMapOf<Int, Transfer>()
+    @Volatile private var transferPending = false
+    private val resumeTransfers = Runnable {
+        transfers.values.toList().forEach { it.recheck() }
+    }
+
+    /** The hook can run under the WM lock. Recheck on the UI queue after it returns. */
+    fun transitionFinished() {
+        if (transferPending && !mainHandler.hasCallbacks(resumeTransfers)) mainHandler.post(resumeTransfers)
+    }
 
     fun systemReady(ams: Any) {
         if (ready) return
-        AndroidHost.bind(ams)
-        XposedHelpers.callMethod(AndroidHost.activityTaskManager, "registerTaskStackListener", Tasks)
+        AndroidHostServices.bind(ams)
+        XposedHelpers.callMethod(AndroidHostServices.activityTaskManager, "registerTaskStackListener", Tasks)
         ready = true
     }
 
     private object Tasks : TaskStackListener() {
         override fun onTaskDisplayChanged(taskId: Int, newDisplayId: Int) {
-            if (!hasActiveWindows) return
+            if (!hasActiveWindows && !FrameRateController.needsPrimaryCheck) return
             runOnMainThread { route(taskId, newDisplayId) }
         }
 
         override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo) {
-            if (!hasActiveWindows) return
+            if (!hasActiveWindows && !FrameRateController.needsPrimaryCheck) return
             val task = taskInfo.taskId
             val display = runCatching { XposedHelpers.getIntField(taskInfo, "displayId") }.getOrNull() ?: return
-            val target = getWindow(display) ?: return
+            val target = getWindow(display)
+            if (target == null) {
+                if (display == Display.DEFAULT_DISPLAY && FrameRateController.needsPrimaryCheck) {
+                    FrameRateController.onTaskReturnedToPrimary(task)
+                }
+                return
+            }
             runOnMainThread {
                 if (target === getWindow(display)) route(task, display, front = true)
             }
@@ -74,86 +89,109 @@ internal object WindowRuntime {
         private fun rotate(task: Int, request: Int) {
             if (!hasActiveWindows) return
             runOnMainThread {
-                book.ownerOf(task)?.let { getWindow(it) }?.setVirtualDisplayRotation(request)
+                windowRegistry.ownerOf(task)?.let { getWindow(it) }?.setVirtualDisplayRotation(request)
             }
         }
     }
 
     private fun route(task: Int, display: Int, front: Boolean = false) {
-        val emptied = book.route(task, display, front)
+        val emptied = windowRegistry.route(task, display, front)
         getWindow(display)?.let { target ->
             transfers[task]?.takeIf { it.scene === target }?.cancel()
             target.markTaskArrivedOnDisplay()
         }
-        val former = emptied?.let(::getWindow) ?: return
-        if (!former.active || former.isExpandingToFullscreen) return
-        former.realDestroy()
+        val former = emptied?.let(::getWindow)
+        if (former != null && former.active && !former.isExpandingToFullscreen) {
+            former.realDestroy()
+            if (display == Display.DEFAULT_DISPLAY) {
+                TaskMigrationHook.markTaskTracked(task)
+                SystemTaskController.restoreTaskSurfaceLayerAndFocus(task)
+            }
+        }
         if (display == Display.DEFAULT_DISPLAY) {
-            HookReload.markTaskTracked(task)
-            AndroidTasks.restoreTaskSurfaceLayerAndFocus(task)
+            FrameRateController.onTaskReturnedToPrimary(task)
+        } else {
+            FrameRateController.reconcile()
         }
     }
 
     fun attach(scene: WindowScene): Boolean {
-        val oldFocus = book.state.focusTarget
-        if (!scene.active || !book.attach(scene.displayId, scene, scene.normal)) return false
-        WindowEndpoint.presenceChanged()
-        LaunchCoordinator.attached(scene)
+        val oldFocus = windowRegistry.state.focusTarget
+        if (!scene.active || !windowRegistry.attach(scene.displayId, scene, scene.normal)) return false
+        WindowHostBinder.presenceChanged()
+        WindowLaunchController.attached(scene)
         reflectFocusChange(oldFocus)
-        HiddenDock.raiseHiddenDockInWms()
+        FrameRateController.reconcile()
+        HiddenDockController.raiseHiddenDockInWms()
         // Wait for successful display creation before evicting a healthy window.
-        book.overflow(options.limit) { it.active }.forEach(AndroidTasks::closeWindowToBackground)
+        windowRegistry.overflow(options.limit) { it.active }.forEach(SystemTaskController::closeWindowToBackground)
         return true
     }
 
     fun detach(scene: WindowScene) {
-        LaunchCoordinator.released(scene)
-        com.jiushuin.miniwindow.host.hook.KeyboardBridge.forget(scene)
-        if (!book.detach(scene.displayId, scene)) return
-        WindowEndpoint.presenceChanged()
+        WindowLaunchController.released(scene)
+        com.jiushuin.miniwindow.host.hook.WindowImeBridge.forget(scene)
+        if (!windowRegistry.detach(scene.displayId, scene)) return
+        WindowHostBinder.presenceChanged()
+        FrameRateController.reconcile(immediate = true)
         transfers.values.filter { it.scene === scene }.forEach { it.cancel() }
     }
 
-    fun getWindow(displayId: Int) = book.state[displayId]
+    fun getWindow(displayId: Int) = windowRegistry.state[displayId]
     fun isManagedDisplay(displayId: Int) = displayId > 0 && getWindow(displayId) != null
-    fun getManagedDisplayIds() = book.state.displays()
-    fun hasTaskOnDisplay(displayId: Int) = book.hasTasks(displayId)
+    fun hasTaskOnDisplay(displayId: Int) = windowRegistry.hasTasks(displayId)
     fun hasPendingMove(task: Int) = task in transfers
-    fun getTopTaskIdOnDisplay(displayId: Int) = book.topTask(displayId) ?: -1
 
-    fun onWindowInteracted(displayId: Int) = runOnMainThread {
+    fun recoverTask(scene: WindowScene): Boolean {
+        val display = scene.displayId
+        if (getWindow(display) !== scene || !scene.active) return false
+        if (hasTaskOnDisplay(display)) return true
+        val task = SystemTaskController.findTopTask(display)
+        if (task <= 0) return false
+        route(task, display, front = true)
+        return true
+    }
+    fun getTopTaskIdOnDisplay(displayId: Int) = windowRegistry.topTask(displayId) ?: -1
+
+    fun onWindowInteracted(displayId: Int, restoring: Boolean = false) = runOnMainThread {
         val window = getWindow(displayId)?.takeIf { it.active } ?: return@runOnMainThread
         lastInteraction = SystemClock.uptimeMillis()
-        HiddenDock.dismissHiddenPicker()
-        val previous = book.state.focusTarget
-        if (book.promote(displayId, window.normal)) {
+        HiddenDockController.dismissHiddenPicker()
+        val previous = windowRegistry.state.focusTarget
+        if (windowRegistry.promote(displayId, window.normal)) {
             window.raiseWindowInWms()
-            HiddenDock.raiseHiddenDockInWms()
+            HiddenDockController.raiseHiddenDockInWms()
         }
-        reflectFocusChange(previous)
+        if (previous !== windowRegistry.state.focusTarget || restoring) {
+            reflectFocusChange(previous, restoring)
+            FrameRateController.reconcile(immediate = restoring)
+        }
     }
 
-    fun clearBackFocusIfMatches(displayId: Int) {
-        if (book.blur(displayId)) getWindow(displayId)?.setFocusedHighlight(false)
+    fun clearBackFocusIfMatches(displayId: Int, transitioning: Boolean = false) {
+        if (windowRegistry.blur(displayId)) {
+            getWindow(displayId)?.setFocusedHighlight(false, transitioning)
+            if (!transitioning) FrameRateController.reconcile()
+        }
     }
 
-    private fun reflectFocusChange(previous: WindowScene?) {
-        val current = book.state.focusTarget
+    private fun reflectFocusChange(previous: WindowScene?, restoring: Boolean = false) {
+        val current = windowRegistry.state.focusTarget
         if (previous !== current) {
             previous?.setFocusedHighlight(false)
-            current?.setFocusedHighlight(true)
+            current?.setFocusedHighlight(true, transitioning = restoring)
         }
     }
 
     fun touchDown(x: Float, y: Float) {
-        if (book.state.focused < 0 && !HiddenDock.showing) return
+        if (windowRegistry.state.focused < 0 && !HiddenDockController.showing) return
         runOnMainThread {
-            HiddenDock.dismissHiddenPicker()
-            val state = book.state
+            HiddenDockController.dismissHiddenPicker()
+            val state = windowRegistry.state
             if (state.focused < 0 || SystemClock.uptimeMillis() - lastInteraction < 120L) return@runOnMainThread
-            val metrics = AndroidHost.systemUiContext.resources.displayMetrics
+            val metrics = AndroidHostServices.systemUiContext.resources.displayMetrics
             val edge = 42f * metrics.density
-            if (x <= edge || x >= ScreenMonitor.width - edge) return@runOnMainThread
+            if (x <= edge || x >= DisplayChangeObserver.width - edge) return@runOnMainThread
             val slop = (8f * metrics.density).roundToInt()
             val hit = state.frontFirst.any { scene ->
                 scene.normal && scene.getScreenBounds().let { rect ->
@@ -171,7 +209,7 @@ internal object WindowRuntime {
         fun send(action: Int) {
             val event = KeyEvent(pressed, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK,
                 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD)
-            AndroidHost.sendToWindow(event, scene.displayId)
+            AndroidHostServices.sendToWindow(event, scene.displayId)
         }
         runCatching {
             send(KeyEvent.ACTION_DOWN)
@@ -183,24 +221,28 @@ internal object WindowRuntime {
         requester: WindowScene, preferLeft: Boolean, preferredY: Int,
         reqHeight: Int, minY: Int, maxY: Int,
     ): Pair<Boolean, Int> {
-        val occupied = book.state.frontFirst.mapNotNull {
-            if (it === requester || !it.active || it.isHidden || !it.isFloating) return@mapNotNull null
+        val occupied = windowRegistry.state.frontFirst.mapNotNull {
+            if (it === requester || !it.active || it.isHidden || !it.isMiniWindow) return@mapNotNull null
             val (left, y, h) = it.getMiniSlotMetrics()
-            EdgePlacement.Slot(left, y, h)
+            MiniWindowPlacement.Slot(left, y, h)
         }
-        val slot = EdgePlacement.choose(EdgePlacement.Slot(preferLeft, preferredY, reqHeight),
-            minY, maxY, (12 * AndroidHost.systemUiContext.resources.displayMetrics.density).roundToInt(), occupied)
+        val slot = MiniWindowPlacement.choose(MiniWindowPlacement.Slot(preferLeft, preferredY, reqHeight),
+            minY, maxY, (12 * AndroidHostServices.systemUiContext.resources.displayMetrics.density).roundToInt(), occupied)
         return slot.left to slot.center
     }
 
     fun updateOptions(requested: WindowOptions, reset: Boolean = false) {
+        if (!reset && requested == options) return
         val next = requested.normalized()
         if (next == options && !reset) return
-        if (reset || next.portrait != options.portrait) preferredPortraitWidthPx = 0
-        if (reset) LaunchCoordinator.resetCascade()
-        val relayout = reset || options.copy(limit = next.limit) != next
+        val previous = options
+        if (reset || next.portrait != previous.portrait) preferredPortraitWidthPx = 0
+        if (reset) WindowLaunchController.resetCascade()
+        val fpsChanged = !next.sameFrameRatesAs(previous)
+        val relayout = reset || !next.sameLayoutAs(previous)
         options = next
-        if (relayout) ScreenMonitor.applyOptions(next, reset)
+        if (relayout || fpsChanged) DisplayChangeObserver.applyOptions(next, reset)
+        if (fpsChanged) FrameRateController.reconcile(immediate = FrameRateController.hasActiveOverrides)
     }
 
     fun moveTaskToDisplay(task: Int, display: Int) {
@@ -209,32 +251,45 @@ internal object WindowRuntime {
         transfers[task]?.cancel()
         val next = Transfer(task, target)
         transfers[task] = next
+        transferPending = true
         next.run()
     }
 
     private class Transfer(val task: Int, val scene: WindowScene) : Runnable {
-        private val startedAt = SystemClock.uptimeMillis()
-        private val deadline = startedAt + 1920L
+        private val deadline = SystemClock.uptimeMillis() + 1920L
+        private var delay = if (TaskMigrationHook.observesTransitionEnd) 48L else 16L
+
+        fun recheck() {
+            mainHandler.removeCallbacks(this)
+            run()
+        }
+
         fun cancel() {
             if (transfers[task] === this) transfers.remove(task)
+            transferPending = transfers.isNotEmpty()
             mainHandler.removeCallbacks(this)
         }
         override fun run() {
             if (transfers[task] !== this) return
             val destination = scene.displayId
             if (!scene.active || getWindow(destination) !== scene) return cancel()
-            val now = SystemClock.uptimeMillis()
-            val remaining = deadline - now
-            if (remaining > 0L && AndroidTasks.isTaskInActiveTransition(task)) {
-                val step = if (now - startedAt < 200L) 8L else 16L
-                mainHandler.postDelayed(this, minOf(step, remaining))
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining > 0L && hostTrace("MiniWindow.checkTransition") {
+                    SystemTaskController.isTaskInActiveTransition(task)
+                }) {
+                // A finish callback rechecks immediately. Keep a bounded fallback for missed events.
+                mainHandler.postDelayed(this, minOf(delay, remaining))
+                delay = minOf(80L, delay + delay / 2)
                 return
             }
             cancel()
             runCatching {
-                HookReload.markTaskTracked(task)
-                AndroidHost.moveTask(task, destination)
-                scene.markTaskArrivedOnDisplay()
+                TaskMigrationHook.markTaskTracked(task)
+                hostTrace("MiniWindow.moveTask") { AndroidHostServices.moveTask(task, destination) }
+                // Some versions return before the task actually changes display.
+                if (!hasTaskOnDisplay(destination) && SystemTaskController.isOnDisplay(task, destination)) {
+                    route(task, destination, front = true)
+                }
             }.onFailure {
                 HostLog.w("Task move failed, reopening its component", it)
                 if (scene.active) startComponent(scene)
@@ -245,7 +300,7 @@ internal object WindowRuntime {
     fun startComponent(scene: WindowScene) {
         val component = scene.componentName
         if (component == null || scene.userId < 0) return scene.realDestroy()
-        runCatching { AndroidHost.launch(component, scene.userId, scene.displayId) }
+        runCatching { AndroidHostServices.launch(component, scene.userId, scene.displayId) }
             .onFailure {
                 HostLog.w("Could not open activity in a window", it)
                 scene.realDestroy()

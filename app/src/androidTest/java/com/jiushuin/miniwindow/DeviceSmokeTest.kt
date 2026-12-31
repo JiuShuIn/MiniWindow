@@ -2,14 +2,23 @@ package com.jiushuin.miniwindow
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Process
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jiushuin.miniwindow.core.WindowOptions
+import com.jiushuin.miniwindow.data.PrefKeys
+import com.jiushuin.miniwindow.data.windowOptions
+import com.jiushuin.miniwindow.ipc.DispatchResult
 import com.jiushuin.miniwindow.ipc.WindowClient
+import com.jiushuin.miniwindow.ipc.WindowCommandService
+import com.jiushuin.miniwindow.ipc.WindowLaunchReceiver
+import com.jiushuin.miniwindow.ipc.WindowMode
+import com.jiushuin.miniwindow.ipc.WindowOpenRequest
 import com.jiushuin.miniwindow.ipc.launchableComponent
 import com.jiushuin.miniwindow.ipc.IWindowHost
 import com.jiushuin.miniwindow.ipc.IWindowPresence
-import com.jiushuin.miniwindow.data.WindowStore
+import com.jiushuin.miniwindow.data.AppSelectionDatabase
 import com.jiushuin.miniwindow.feature.sidebar.LetterIndex
 import com.jiushuin.miniwindow.platform.profileId
 import org.junit.Assert.*
@@ -72,12 +81,76 @@ class DeviceSmokeTest {
         assertEquals("123", index.rows.last())
     }
 
+    @Test fun publicAndLegacyRequestsKeepTheirOwnFields() {
+        val name = ComponentName("example", "example.Front")
+        val outer = Intent(WindowLaunchReceiver.ACTION_LAUNCH)
+            .putExtra("package", name.packageName).putExtra("activity", name.className)
+            .putExtra("anchor_x", 40).putExtra("prefer_landscape", true)
+        assertEquals(WindowOpenRequest(name), WindowOpenRequest.fromBroadcast(outer))
+        assertNull(WindowOpenRequest.fromCommand(outer))
+        val alternate = ComponentName("other", "other.Front")
+        outer.putExtra(Intent.EXTRA_INTENT, Intent().setComponent(alternate).putExtra("user", 27))
+            .putExtra("user", 10).putExtra("anchor_y", 90).putExtra("mini", true).putExtra("task_id", 7)
+        assertEquals(WindowOpenRequest(alternate, 10, 7, 40, 90, mode = WindowMode.MINI),
+            WindowOpenRequest.fromBroadcast(outer))
+        assertNull(WindowOpenRequest.fromBroadcast(outer.putExtra("user", -1)))
+        val command = Intent(WindowCommandService.ACTION_OPEN_WINDOW)
+            .putExtra(Intent.EXTRA_USER, 11)
+            .putExtra(WindowCommandService.EXTRA_PREFER_LANDSCAPE, false)
+        assertNull(WindowOpenRequest.fromCommand(command))
+        assertNull(WindowOpenRequest.fromBroadcast(command))
+        command.putExtra(WindowCommandService.EXTRA_TASK_ID, 36)
+        assertEquals(WindowOpenRequest(null, 11, 36, preferLandscape = false),
+            WindowOpenRequest.fromCommand(command))
+        command.putExtra(Intent.EXTRA_COMPONENT_NAME, name)
+        assertEquals(name, WindowOpenRequest.fromCommand(command)?.component)
+    }
+
+    @Test fun preferencesMatchTheCoreDefaultsAndCompatibilityLimits() {
+        val name = "settings-" + java.util.UUID.randomUUID()
+        try {
+            val prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE)
+            assertEquals(WindowOptions.DEFAULT, prefs.windowOptions())
+            prefs.edit().putInt(PrefKeys.WINDOW_DPI, 108)
+                .putInt(PrefKeys.WINDOW_LIMIT, 90).putInt(PrefKeys.MINI_SCALE_PCT, 11)
+                .putBoolean(PrefKeys.LOCK_ROTATION, true)
+                .putInt(PrefKeys.FOCUSED_WINDOW_FPS, 240)
+                .putInt(PrefKeys.UNFOCUSED_WINDOW_FPS, 5)
+                .putInt(PrefKeys.MINI_WINDOW_FPS, -1)
+                .apply()
+            assertEquals(
+                WindowOptions(
+                    dpi = 160,
+                    limit = 32,
+                    miniature = 14,
+                    manualRotation = true,
+                    focusedFps = 144,
+                    unfocusedFps = 10,
+                    miniFps = 0,
+                ),
+                prefs.windowOptions(),
+            )
+            assertEquals(12, WindowOptions.EDITABLE_LIMIT_RANGE.last)
+        } finally {
+            app.deleteSharedPreferences(name)
+        }
+    }
+
     @Test fun lateConnectionFlushesOnceAndDeduplicatesConfiguration() {
         assumeTrue(app.packageName.endsWith(".verification"))
-        val expired = CountDownLatch(1)
+        val expired = CountDownLatch(33)
         val calls = CopyOnWriteArrayList<String>()
-        WindowClient.enqueue(expired::countDown) { _, _ -> calls.add("expired") }
-        assertTrue("Unanswered commands expire", expired.await(3, TimeUnit.SECONDS))
+        val results = CopyOnWriteArrayList<DispatchResult>()
+        repeat(33) {
+            WindowClient.resetWindowPreferences {
+                results.add(it)
+                expired.countDown()
+            }
+        }
+        assertTrue("Unanswered commands expire", expired.await(4, TimeUnit.SECONDS))
+        assertEquals(32, results.count { it == DispatchResult.TIMED_OUT })
+        assertEquals(1, results.count { it == DispatchResult.QUEUE_FULL })
+        results.clear()
         val fake = object : IWindowHost.Stub() {
             override fun getVersionName() = "0.1.0"
             override fun getVersionCode() = 1
@@ -86,7 +159,7 @@ class DeviceSmokeTest {
                 app: ComponentName?, profile: Int, task: Int,
                 density: Int, portrait: Int, landscape: Int, miniature: Int, dim: Int,
                 manual: Boolean, x: Int, y: Int
-            ) { calls.add("createWindow") }
+            ) { calls.add("createWindow($x,$y)") }
             override fun createMiniWindow(
                 app: ComponentName?, profile: Int, task: Int,
                 density: Int, portrait: Int, landscape: Int, miniature: Int, dim: Int,
@@ -128,16 +201,35 @@ class DeviceSmokeTest {
             override fun revealSwipeWindow(
                 task: Int, left: Int, top: Int, width: Int, height: Int
             ) = false
+            override fun updateFrameRateConfig(
+                focusedFps: Int, unfocusedFps: Int, miniFps: Int
+            ) { calls.add("updateFrameRateConfig($focusedFps,$unfocusedFps,$miniFps)") }
+            override fun updateAppLanguage(languageTag: String?) {
+                calls.add("updateAppLanguage(${languageTag.orEmpty()})")
+            }
+            override fun getAppLanguage() = ""
         }
-        val done = CountDownLatch(2)
-        WindowClient.enqueue(done::countDown) { remote, _ -> remote.collapseStatusBarPanel() }
+        val done = CountDownLatch(6)
+        val callback: (DispatchResult) -> Unit = { results.add(it); done.countDown() }
+        val target = WindowOpenRequest(ComponentName(app, com.jiushuin.miniwindow.ui.MainActivity::class.java),
+            Process.myUserHandle().profileId(), x = 12, y = 23)
+        WindowClient.openWindow(target, callback)
         WindowClient.accept(fake)
         repeat(10) { WindowClient.synchronize() }
-        WindowClient.enqueue(done::countDown) { remote, _ -> remote.resetWindowPreferences() }
-        assertTrue(done.await(3, TimeUnit.SECONDS))
+        WindowClient.openWindow(target.copy(mode = WindowMode.MINI), callback)
+        WindowClient.openWindow(target.copy(preferLandscape = true), callback)
+        WindowClient.openWindow(app.packageName, target.userId, callback)
+        WindowClient.openWindow(target.copy(userId = -1), callback)
+        WindowClient.resetWindowPreferences(callback)
+        assertTrue(done.await(4, TimeUnit.SECONDS))
         assertEquals(1, WindowClient.runtimeBuild)
+        assertEquals(listOf(DispatchResult.SENT, DispatchResult.SENT, DispatchResult.SENT,
+            DispatchResult.SENT, DispatchResult.INVALID_TARGET, DispatchResult.SENT), results.toList())
         assertEquals(
-            listOf("isServiceReady", "updateConfig", "collapseStatusBarPanel", "resetWindowPreferences"),
+            listOf("isServiceReady", "updateConfig", "updateFrameRateConfig(0,0,0)",
+                "updateAppLanguage()",
+                "createWindow(12,23)", "createMiniWindow",
+                "launchFromSwipeGesture", "createWindow(-1,-1)", "resetWindowPreferences"),
             calls.toList()
         )
     }
@@ -145,7 +237,7 @@ class DeviceSmokeTest {
     @Test fun windowStorePersistsFavoritesAndNotifications() {
         val name = "store-" + java.util.UUID.randomUUID() + ".db"
         try {
-            val store = Room.databaseBuilder(app, WindowStore::class.java, name).build()
+            val store = Room.databaseBuilder(app, AppSelectionDatabase::class.java, name).build()
             try {
                 val rows = store.selections()
                 rows.pin("beta", 10)

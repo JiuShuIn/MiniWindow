@@ -41,4 +41,9 @@ interface IWindowHost {
     oneway void prepareSwipeWindowBounds(in ComponentName app, int profile, int task,
         int left, int top, int width, int height, boolean wide);
     boolean revealSwipeWindow(int task, int left, int top, int width, int height);
+
+    oneway void updateFrameRateConfig(int focusedFps, int unfocusedFps, int miniFps);
+
+    oneway void updateAppLanguage(String languageTag);
+    String getAppLanguage();
 }

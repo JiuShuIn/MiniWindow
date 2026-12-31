@@ -30,6 +30,7 @@ import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.ipc.WindowLaunchReceiver
 import com.jiushuin.miniwindow.platform.physicalEdge
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Event-driven sidebar overlay owner for both keep-alive modes, maintaining
@@ -113,7 +114,6 @@ internal class SidebarController(private val host: Service) :
         params.width = res.getDimensionPixelSize(R.dimen.sidebar_handle_width)
         params.height = res.getDimensionPixelSize(R.dimen.sidebar_handle_height)
         limit = ((bounds.height() - params.height) / 2).coerceAtLeast(0)
-        params.x = (bounds.width() - params.width) / 2 * if (right) 1 else -1
         params.y = prefs.getInt(offsetKey, 0).coerceIn(-limit, limit)
         params.alpha = opacity()
         params.gravity = android.view.Gravity.CENTER_VERTICAL or physicalEdge(right)
@@ -144,11 +144,11 @@ internal class SidebarController(private val host: Service) :
 
     fun showPicker() {
         if (!started || picker != null || !canShow()) return
-        val anchorOffsetY = prefs.getInt(offsetKey, 0)
         detach()
         listen(true)
         val bounds = windows.currentWindowMetrics.bounds
         landscape = bounds.width() > bounds.height()
+        val anchorOffsetY = prefs.getInt(offsetKey, 0)
         val session = AppPicker(host, windows) {
             picker = null
             render()
@@ -193,43 +193,36 @@ internal class SidebarController(private val host: Service) :
     private inner class HandleTouch : View.OnTouchListener {
         private var down = 0f
         private var downX = 0f
-        private var moving = false
-        private var openedBySwipe = false
+        private var gesture = SidebarGesture.TAP
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             val pill = view as? SidebarHandleView
+            if (event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_UP) {
+                if (gesture == SidebarGesture.OPEN) return true
+                val dx = event.rawX - downX
+                gesture = gesture.move(if (right) -dx else dx, event.rawY - down, gestures, inwardTriggerPx)
+                if (gesture == SidebarGesture.OPEN) {
+                    pill?.setExpanded(false)
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    showPicker()
+                    return true
+                }
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     down = event.rawY
                     downX = event.rawX
-                    moving = false
-                    openedBySwipe = false
+                    gesture = SidebarGesture.TAP
                     drag.begin(down, params.y)
                     pill?.setExpanded(true)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (openedBySwipe) return true
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - down
-                    val inward = if (right) -dx else dx
-                    if (!moving && inward >= inwardTriggerPx && inward > abs(dy)) {
-                        openedBySwipe = true
-                        if (drag.scheduled) clock.removeFrameCallback(frame)
-                        drag.consume()
-                        pill?.setExpanded(false)
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        showPicker()
-                        return true
-                    }
-                    moving = moving || abs(dy) > gestures || abs(dx) > gestures
-                    if (moving && drag.move(event.rawY, limit)) clock.postFrameCallback(frame)
+                    if (gesture == SidebarGesture.DRAG && drag.move(event.rawY, limit)) clock.postFrameCallback(frame)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     pill?.setExpanded(false)
-                    if (openedBySwipe) {
-                        openedBySwipe = false
-                        return true
-                    }
+                    if (gesture == SidebarGesture.OPEN) return true
+                    val moving = gesture == SidebarGesture.DRAG
                     if (moving && event.actionMasked == MotionEvent.ACTION_UP) drag.move(event.rawY, limit)
                     if (drag.scheduled) clock.removeFrameCallback(frame)
                     val end = drag.consume()
@@ -238,7 +231,7 @@ internal class SidebarController(private val host: Service) :
                     } else if (moving) {
                         applyOffset(end)
                         prefs.edit { putInt(offsetKey, end) }
-                    } else {
+                    } else if (gesture == SidebarGesture.TAP) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         view.performClick()
                     }
@@ -349,5 +342,52 @@ internal class SidebarController(private val host: Service) :
             canvas.drawRoundRect(pillRect, r, r, fillPaint)
             canvas.drawRoundRect(pillRect, r, r, rimPaint)
         }
+    }
+}
+
+/** A sideways swipe may cross touch slop several frames before it reaches the open threshold. */
+internal enum class SidebarGesture {
+    TAP, PENDING, DRAG, OPEN;
+
+    fun move(inward: Float, dy: Float, slop: Int, trigger: Float): SidebarGesture {
+        if (this == DRAG || this == OPEN) return this
+        val vertical = abs(dy)
+        return when {
+            inward >= trigger && inward > vertical -> OPEN
+            vertical > slop && vertical >= abs(inward) -> DRAG
+            abs(inward) > slop -> PENDING
+            else -> this
+        }
+    }
+}
+
+/** Coordinates use the centered WindowManager origin, like the stored preferences. */
+internal class DragPosition {
+    private var originY = 0f
+    private var originOffset = 0
+    var pending = 0
+        private set
+    var scheduled = false
+        private set
+
+    fun begin(rawY: Float, offset: Int) {
+        originY = rawY
+        originOffset = offset
+        pending = offset
+    }
+
+    /** Only the first change in a display frame needs a callback. */
+    fun move(rawY: Float, limit: Int): Boolean {
+        val next = (originOffset + (rawY - originY).roundToInt()).coerceIn(-limit, limit)
+        if (next == pending) return false
+        pending = next
+        if (scheduled) return false
+        scheduled = true
+        return true
+    }
+
+    fun consume(): Int {
+        scheduled = false
+        return pending
     }
 }

@@ -11,5 +11,7 @@ The blur-compose Android port combines common and Android source sets, scopes
 symbol and resource names to this library, replaces two generated value types
 with Kotlin data classes and keeps the original progressive filtering and
 shader code. The bundled texture is unchanged apart from the resource name.
+Local compatibility changes also document the Android 12 graphics guard,
+use a Kotlin deque for pooled objects, and specialize float state storage.
 The component API, theme, interaction and fallback policies belong to the host
 design system. The underlying rendering code is derived from Haze.

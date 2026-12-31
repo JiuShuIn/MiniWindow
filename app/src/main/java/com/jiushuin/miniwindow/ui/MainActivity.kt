@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService
-import com.jiushuin.miniwindow.ui.MiniWindowApp
 
 class MainActivity : ComponentActivity() {
 
@@ -22,24 +21,25 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.isNavigationBarContrastEnforced = false
         val sp = getSharedPreferences(PrefKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        if (sp.getInt(PrefKeys.KEEPALIVE_MODE, SidebarAccessibilityService.MODE_ID) == SidebarForegroundService.MODE_ID &&
-            !SidebarForegroundService.isRunning
-        ) {
-            runCatching {
-                startForegroundService(Intent(this, SidebarForegroundService::class.java))
-            }
+        if (sp.getInt(PrefKeys.KEEPALIVE_MODE, SidebarAccessibilityService.MODE_ID) == SidebarForegroundService.MODE_ID) {
+            SidebarForegroundService.ensureStarted(this)
         }
         val hideFromRecent = sp.getBoolean(PrefKeys.EXCLUDE_FROM_RECENTS, false)
         runCatching {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             am?.appTasks?.firstOrNull()?.setExcludeFromRecents(hideFromRecent)
         }
-        externalRoute.value = intent?.getStringExtra(EXTRA_ROUTE)
+        if (savedInstanceState == null) {
+            externalRoute.value = intent?.getStringExtra(EXTRA_ROUTE)
+        }
 
         setContent {
             MiniWindowApp(
                 externalRoute = externalRoute.value,
-                onExternalRouteConsumed = { externalRoute.value = null },
+                onExternalRouteConsumed = {
+                    externalRoute.value = null
+                    intent?.removeExtra(EXTRA_ROUTE)
+                },
                 onHideFromRecentChanged = { hidden ->
                     runCatching {
                         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

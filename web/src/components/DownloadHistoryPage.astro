@@ -1,0 +1,331 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Header from './Header.astro';
+import Footer from './Footer.astro';
+import { zhCopy } from '../i18n/zh';
+import { enCopy } from '../i18n/en';
+import { RELEASES_LIST_API, RELEASES_URL } from '../data/project';
+import {
+  buildLocalChangelogsMap,
+  loadAllReleasesFallback,
+  resolveBuildReleasesList,
+} from '../data/appUpdateFallback';
+import type { Locale } from '../i18n/types';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const copy = locale === 'zh-cn' ? zhCopy : enCopy;
+const homeHref = locale === 'zh-cn' ? '/' : '/en/';
+const backHref = locale === 'zh-cn' ? '/download/' : '/en/download/';
+const currentHref = locale === 'zh-cn' ? '/download/history/' : '/en/download/history/';
+const alternateHref = locale === 'zh-cn' ? '/en/download/history/' : '/download/history/';
+const alternateLocale = locale === 'zh-cn' ? 'en' : 'zh-CN';
+const untranslatedNote =
+  locale === 'en'
+    ? 'Live release notes from GitHub (currently Chinese only).'
+    : 'GitHub 最新更新日志当前仅提供英文原稿。';
+const allLocalReleases = loadAllReleasesFallback(locale);
+const localChangelogsMap = buildLocalChangelogsMap(allLocalReleases);
+const fallbackReleases = await resolveBuildReleasesList(locale, untranslatedNote);
+const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
+---
+
+<BaseLayout
+  locale={locale}
+  title={copy.downloadPage.historyMeta.title}
+  description={copy.downloadPage.historyMeta.description}
+  currentHref={currentHref}
+  alternateHref={alternateHref}
+  alternateLocale={alternateLocale}
+>
+  <Header copy={copy} homeHref={homeHref} langHref={alternateHref} activeNav="download" />
+
+  <main
+    class="mx-auto max-w-4xl px-5 pt-[calc(4rem+env(safe-area-inset-top,0px))] pb-20 sm:px-8"
+    data-history-page
+    data-locale={locale}
+    data-api={RELEASES_LIST_API}
+    data-releases-url={RELEASES_URL}
+    data-download-label={copy.downloadPage.historyDownloadBtn}
+    data-latest-badge={copy.downloadPage.historyLatestBadge}
+    data-prerelease-badge={copy.downloadPage.historyPrereleaseBadge}
+    data-published-prefix={copy.downloadPage.publishedPrefix}
+    data-fallback-hint={copy.downloadPage.historyFallbackHint}
+    data-untranslated-note={untranslatedNote}
+  >
+    <script
+      is:inline
+      type="application/json"
+      data-local-changelogs
+      set:html={JSON.stringify(localChangelogsMap)}
+    />
+    <section class="pt-10 pb-8 sm:pt-16 sm:pb-12">
+      <a
+        href={backHref}
+        class="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+      >
+        <span aria-hidden="true">←</span>
+        <span>{copy.downloadPage.historyBackLabel}</span>
+      </a>
+
+      <h1 class="mt-5 text-[clamp(2rem,4vw,3rem)] leading-[1.12] font-semibold tracking-[-0.032em] text-[var(--ink-primary)]">
+        {copy.downloadPage.historyTitle}
+      </h1>
+
+      <p
+        data-history-status
+        hidden
+        class="mt-4 text-[13px] text-[var(--ink-muted)]"
+        aria-live="polite"
+      ></p>
+    </section>
+
+    <div data-history-list class="divide-y divide-[var(--border-hairline)] mw-hairline-t mw-hairline-b">
+      {
+        fallbackReleases.map((rel) => {
+          const parsedDate = rel.publishedAt ? new Date(rel.publishedAt) : null;
+          const formattedDate =
+            parsedDate && !Number.isNaN(parsedDate.getTime())
+              ? new Intl.DateTimeFormat(intlLocale, {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                }).format(parsedDate)
+              : '';
+          return (
+            <article class="py-8 sm:py-12">
+              <div class="flex flex-wrap items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-3">
+                  <h2 class="tnum text-[clamp(1.5rem,2.6vw,1.9rem)] font-bold tracking-[-0.03em] text-[var(--ink-primary)]">
+                    {rel.version}
+                  </h2>
+                  {rel.isLatest && (
+                    <span class="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)]">
+                      {copy.downloadPage.historyLatestBadge}
+                    </span>
+                  )}
+                  {!rel.isLatest && rel.isPrerelease && (
+                    <span class="rounded-full border border-[var(--border-strong)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--ink-muted)]">
+                      {copy.downloadPage.historyPrereleaseBadge}
+                    </span>
+                  )}
+                  {formattedDate && (
+                    <span class="tnum text-[13px] text-[var(--ink-muted)]">
+                      {copy.downloadPage.publishedPrefix
+                        ? `${copy.downloadPage.publishedPrefix} ${formattedDate}`
+                        : formattedDate}
+                    </span>
+                  )}
+                </div>
+
+                <a
+                  href={rel.releaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-5 text-[13.5px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+                >
+                  <span>{copy.downloadPage.historyDownloadBtn}</span>
+                  <span aria-hidden="true" class="text-[12.5px] opacity-60">↗</span>
+                </a>
+              </div>
+
+              <div class="mt-5 space-y-3.5 text-[15px] leading-[1.76] text-[var(--ink-secondary)]">
+                {rel.notice && (
+                  <p class="mb-3 text-[12.5px] text-[var(--ink-muted)]">{rel.notice}</p>
+                )}
+                {rel.intro && <p>{rel.intro}</p>}
+                {rel.items.length > 0 && (
+                  <ul class="space-y-2.5 pl-5 list-disc marker:text-[var(--ink-muted)]">
+                    {rel.items.map((item) => (
+                      <li>
+                        {item.title && (
+                          <strong class="font-semibold text-[var(--ink-primary)]">
+                            {locale === 'en' ? `${item.title}: ` : `${item.title}：`}
+                          </strong>
+                        )}
+                        {item.segments.map((seg) =>
+                          seg.type === 'strong' ? (
+                            <strong class="font-semibold text-[var(--ink-primary)]">{seg.value}</strong>
+                          ) : seg.type === 'code' ? (
+                            <code class="rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--ink-primary)]">{seg.value}</code>
+                          ) : seg.type === 'link' ? (
+                            <a
+                              href={seg.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              class="text-[var(--accent)] underline underline-offset-4 hover:opacity-80"
+                            >
+                              {seg.value}
+                            </a>
+                          ) : (
+                            <span>{seg.value}</span>
+                          )
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </article>
+          );
+        })
+      }
+    </div>
+  </main>
+
+  <Footer copy={copy} homeHref={homeHref} />
+</BaseLayout>
+
+<script>
+  import { readLocalChangelogsMap, renderSmartReleaseBody } from '../scripts/releaseNotes';
+
+  const root = document.querySelector<HTMLElement>('[data-history-page]');
+  if (root) {
+    const apiUrl = root.dataset.api;
+    const releasesUrl = root.dataset.releasesUrl ?? '';
+    const rawLocale: 'zh-cn' | 'en' = root.dataset.locale === 'en' ? 'en' : 'zh-cn';
+    const intlLocale = rawLocale === 'en' ? 'en-US' : 'zh-CN';
+    const downloadLabel = root.dataset.downloadLabel ?? 'Download';
+    const latestBadge = root.dataset.latestBadge ?? 'Latest';
+    const preBadge = root.dataset.prereleaseBadge ?? 'Pre-release';
+    const publishedPrefix = root.dataset.publishedPrefix ?? '';
+    const fallbackHint = root.dataset.fallbackHint ?? '';
+    const untranslatedNote = root.dataset.untranslatedNote ?? '';
+    const localMap = readLocalChangelogsMap(root);
+
+    const listEl = root.querySelector<HTMLElement>('[data-history-list]');
+    const statusEl = root.querySelector<HTMLElement>('[data-history-status]');
+
+    const showFallback = () => {
+      if (statusEl && fallbackHint) {
+        statusEl.textContent = fallbackHint;
+        statusEl.hidden = false;
+      }
+    };
+
+    if (apiUrl && listEl) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 5000);
+
+      fetch(apiUrl, {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!Array.isArray(data)) {
+            showFallback();
+            return;
+          }
+          const published = data.filter((r) => r && typeof r === 'object' && !r.draft);
+          if (published.length === 0) return;
+
+          const frag = document.createDocumentFragment();
+          const firstStableIdx = published.findIndex((r) => !r.prerelease);
+
+          published.forEach((rel, idx) => {
+            const tag =
+              typeof rel.tag_name === 'string'
+                ? rel.tag_name.trim()
+                : typeof rel.name === 'string'
+                  ? rel.name.trim()
+                  : '';
+            if (!tag) return;
+
+            const safeUrl =
+              typeof rel.html_url === 'string' && rel.html_url.startsWith('https://github.com/')
+                ? rel.html_url
+                : `${releasesUrl}/tag/${encodeURIComponent(tag)}`;
+
+            const article = document.createElement('article');
+            article.className = 'py-8 sm:py-12';
+
+            const headRow = document.createElement('div');
+            headRow.className = 'flex flex-wrap items-center justify-between gap-4';
+
+            const metaGroup = document.createElement('div');
+            metaGroup.className = 'flex flex-wrap items-center gap-3';
+
+            const h2 = document.createElement('h2');
+            h2.className =
+              'tnum text-[clamp(1.5rem,2.6vw,1.9rem)] font-bold tracking-[-0.03em] text-[var(--ink-primary)]';
+            h2.textContent = tag;
+            metaGroup.appendChild(h2);
+
+            if (idx === firstStableIdx) {
+              const badge = document.createElement('span');
+              badge.className =
+                'rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)]';
+              badge.textContent = latestBadge;
+              metaGroup.appendChild(badge);
+            } else if (rel.prerelease) {
+              const badge = document.createElement('span');
+              badge.className =
+                'rounded-full border border-[var(--border-strong)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--ink-muted)]';
+              badge.textContent = preBadge;
+              metaGroup.appendChild(badge);
+            }
+
+            if (typeof rel.published_at === 'string') {
+              const d = new Date(rel.published_at);
+              if (!Number.isNaN(d.getTime())) {
+                const dateSpan = document.createElement('span');
+                dateSpan.className = 'tnum text-[13px] text-[var(--ink-muted)]';
+                const formatted = new Intl.DateTimeFormat(intlLocale, {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                }).format(d);
+                dateSpan.textContent = publishedPrefix ? `${publishedPrefix} ${formatted}` : formatted;
+                metaGroup.appendChild(dateSpan);
+              }
+            }
+
+            headRow.appendChild(metaGroup);
+
+            const dlLink = document.createElement('a');
+            dlLink.href = safeUrl;
+            dlLink.target = '_blank';
+            dlLink.rel = 'noopener noreferrer';
+            dlLink.className =
+              'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-5 text-[13.5px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]';
+            const dlText = document.createElement('span');
+            dlText.textContent = downloadLabel;
+            const dlArrow = document.createElement('span');
+            dlArrow.setAttribute('aria-hidden', 'true');
+            dlArrow.className = 'text-[12.5px] opacity-60';
+            dlArrow.textContent = '↗';
+            dlLink.append(dlText, dlArrow);
+            headRow.appendChild(dlLink);
+
+            article.appendChild(headRow);
+
+            const bodyDiv = document.createElement('div');
+            bodyDiv.className = 'mt-5 space-y-3.5 text-[15px] leading-[1.76] text-[var(--ink-secondary)]';
+            const body = typeof rel.body === 'string' ? rel.body.trim() : '';
+            renderSmartReleaseBody(bodyDiv, {
+              liveBody: body,
+              tag,
+              locale: rawLocale,
+              localMap,
+              untranslatedNote,
+            });
+            article.appendChild(bodyDiv);
+
+            frag.appendChild(article);
+          });
+
+          if (frag.childNodes.length > 0) {
+            listEl.replaceChildren(frag);
+          }
+        })
+        .catch(showFallback)
+        .finally(() => {
+          window.clearTimeout(timer);
+        });
+    }
+  }
+</script>

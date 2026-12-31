@@ -26,13 +26,13 @@ class MiniWindowModule : IXposedHookLoadPackage {
                     processLoader, "active", XC_MethodReplacement.returnConstant(true))
             }
             "android" -> {
-                install("service") { HookSystem.init() }
-                install("task transitions") { HookReload.init() }
-                install("keyboard geometry") { KeyboardBridge.install() }
+                install("service") { SystemServerHook.init() }
+                install("task transitions") { TaskMigrationHook.init() }
+                install("keyboard geometry") { WindowImeBridge.install() }
             }
-            "com.android.systemui" -> install("navigation") { HookSystemUI.init() }
+            "com.android.systemui" -> install("navigation") { SystemUiHook.init() }
             in supportedLaunchers -> {
-                install("swipe gestures") { HookSwipeGesture.init() }
+                install("swipe gestures") { LauncherSwipeHook.init() }
             }
         }
     }

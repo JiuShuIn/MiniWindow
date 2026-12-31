@@ -1,0 +1,332 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Header from './Header.astro';
+import Footer from './Footer.astro';
+import { zhCopy } from '../i18n/zh';
+import { enCopy } from '../i18n/en';
+import { LATEST_RELEASE_API } from '../data/project';
+import {
+  buildLocalChangelogsMap,
+  loadAllReleasesFallback,
+  resolveBuildLatestRelease,
+} from '../data/appUpdateFallback';
+import type { Locale } from '../i18n/types';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const copy = locale === 'zh-cn' ? zhCopy : enCopy;
+const homeHref = locale === 'zh-cn' ? '/' : '/en/';
+const currentHref = locale === 'zh-cn' ? '/download/' : '/en/download/';
+const alternateHref = locale === 'zh-cn' ? '/en/download/' : '/download/';
+const alternateLocale = locale === 'zh-cn' ? 'en' : 'zh-CN';
+const untranslatedNote =
+  locale === 'en'
+    ? 'Live release notes from GitHub (currently Chinese only).'
+    : 'GitHub 最新更新日志当前仅提供英文原稿。';
+const allLocalReleases = loadAllReleasesFallback(locale);
+const localChangelogsMap = buildLocalChangelogsMap(allLocalReleases);
+const latest = await resolveBuildLatestRelease(locale, untranslatedNote);
+const apkBtnText = latest.fromLiveApi
+  ? `${copy.downloadPage.apkBtn} ${latest.version}`
+  : copy.downloadPage.apkBtn;
+const sourceBtnText = latest.sourceSizeLabel
+  ? `${copy.downloadPage.sourceBtn} (${latest.sourceSizeLabel})`
+  : copy.downloadPage.sourceBtn;
+---
+
+<BaseLayout
+  locale={locale}
+  title={copy.downloadPage.meta.title}
+  description={copy.downloadPage.meta.description}
+  currentHref={currentHref}
+  alternateHref={alternateHref}
+  alternateLocale={alternateLocale}
+>
+  <Header copy={copy} homeHref={homeHref} langHref={alternateHref} activeNav="download" />
+
+  <main
+    class="mx-auto max-w-4xl px-5 pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-8"
+    data-download-page
+    data-locale={locale}
+    data-api={LATEST_RELEASE_API}
+    data-fallback-hint={copy.downloadPage.fallbackHint}
+    data-apk-label={copy.downloadPage.apkBtn}
+    data-source-label={copy.downloadPage.sourceBtn}
+    data-untranslated-note={untranslatedNote}
+  >
+    <script
+      is:inline
+      type="application/json"
+      data-local-changelogs
+      set:html={JSON.stringify(localChangelogsMap)}
+    />
+    <!-- Latest Release Band -->
+    <section class="pt-10 pb-12 sm:pt-16 sm:pb-20">
+      <p class="text-[12.5px] font-medium tracking-[0.08em] uppercase text-[var(--accent)]">
+        {copy.downloadPage.eyebrow}
+      </p>
+
+      <h1 class="mt-4 text-balance text-[clamp(2.15rem,4.5vw,3.3rem)] leading-[1.1] font-semibold tracking-[-0.032em] text-[var(--ink-primary)]">
+        {copy.downloadPage.title}
+      </h1>
+
+      <div class="mt-10 pt-8 mw-hairline-t">
+        <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+          <span class="text-[12.5px] font-medium text-[var(--ink-muted)]">
+            {copy.downloadPage.latestLabel}
+          </span>
+          <span
+            data-dl-version
+            class="tnum text-[clamp(2.45rem,4.4vw,3.25rem)] leading-none font-extrabold tracking-[-0.035em] text-[var(--ink-primary)]"
+          >
+            {latest.version}
+          </span>
+        </div>
+
+        <p
+          data-dl-status
+          hidden
+          class="mt-3 text-[13px] text-[var(--ink-muted)]"
+          aria-live="polite"
+        ></p>
+
+        <div class="mt-6 flex flex-wrap items-center gap-2.5 sm:mt-7 sm:gap-3.5">
+          <a
+            data-dl-apk
+            href={latest.apkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--accent)] px-6 text-[14.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] dark:text-[#062e6f] sm:h-12 sm:px-7"
+          >
+            <span>{apkBtnText}</span>
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14M6 13l6 6 6-6" />
+            </svg>
+          </a>
+
+          <a
+            data-dl-source
+            hidden={!latest.sourceUrl}
+            href={latest.sourceUrl || latest.releaseUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class={`${latest.sourceUrl ? 'inline-flex' : 'hidden'} h-11 items-center gap-2 rounded-full border border-[var(--border-strong)] px-5 text-[14.5px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] sm:h-12 sm:px-6`}
+          >
+            <span>{sourceBtnText}</span>
+          </a>
+
+          <a
+            data-dl-release-url
+            href={latest.releaseUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-5 text-[14.5px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] sm:h-12 sm:px-6"
+          >
+            <span>{copy.downloadPage.githubReleaseBtn}</span>
+            <span aria-hidden="true" class="text-[13px] opacity-60">↗</span>
+          </a>
+        </div>
+
+        <a
+          href={copy.downloadPage.installGuideHref}
+          class="mt-6 inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--accent)] transition-opacity hover:opacity-80"
+        >
+          <span>{copy.downloadPage.installGuideLabel}</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- Latest Changelog Band -->
+    <section class="py-12 mw-hairline-t sm:py-16">
+      <h2 class="text-[clamp(1.45rem,2.6vw,1.9rem)] font-semibold tracking-[-0.025em] text-[var(--ink-primary)]">
+        {copy.downloadPage.changelogHeading}
+      </h2>
+
+      <div
+        data-dl-changelog
+        class="mt-6 space-y-4 text-[15px] leading-[1.78] text-[var(--ink-secondary)]"
+      >
+        {latest.notice && (
+          <p class="mb-3 text-[12.5px] text-[var(--ink-muted)]">{latest.notice}</p>
+        )}
+        {latest.intro && <p>{latest.intro}</p>}
+        {latest.items.length > 0 && (
+          <ul class="space-y-3 pl-5 list-disc marker:text-[var(--ink-muted)]">
+            {latest.items.map((item) => (
+              <li>
+                {item.title && (
+                  <strong class="font-semibold text-[var(--ink-primary)]">
+                    {locale === 'en' ? `${item.title}: ` : `${item.title}：`}
+                  </strong>
+                )}
+                {item.segments.map((seg) =>
+                  seg.type === 'strong' ? (
+                    <strong class="font-semibold text-[var(--ink-primary)]">{seg.value}</strong>
+                  ) : seg.type === 'code' ? (
+                    <code class="rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--ink-primary)]">{seg.value}</code>
+                  ) : seg.type === 'link' ? (
+                    <a
+                      href={seg.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-[var(--accent)] underline underline-offset-4 hover:opacity-80"
+                    >
+                      {seg.value}
+                    </a>
+                  ) : (
+                    <span>{seg.value}</span>
+                  )
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <a
+        href={copy.downloadPage.buildLogHref}
+        class="mt-7 inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+      >
+        <span>{copy.downloadPage.buildLogLabel}</span>
+        <span aria-hidden="true">→</span>
+      </a>
+    </section>
+
+    <!-- Dedicated Release History Route Link -->
+    <section class="py-12 mw-hairline-t sm:py-16">
+      <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+        <div class="max-w-lg">
+          <h2 class="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+            {copy.downloadPage.olderHeading}
+          </h2>
+          <p class="mt-2 text-[14.5px] leading-[1.68] text-[var(--ink-secondary)]">
+            {copy.downloadPage.olderBody}
+          </p>
+        </div>
+
+        <a
+          href={copy.downloadPage.historyHref}
+          class="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[var(--border-strong)] px-6 text-[14px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+        >
+          <span>{copy.downloadPage.olderBtn}</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <Footer copy={copy} homeHref={homeHref} />
+</BaseLayout>
+
+<script>
+  import {
+    formatBytes,
+    readLocalChangelogsMap,
+    renderSmartReleaseBody,
+  } from '../scripts/releaseNotes';
+
+  const isSafeGithubUrl = (url: unknown): url is string =>
+    typeof url === 'string' && url.startsWith('https://github.com/');
+
+  const root = document.querySelector<HTMLElement>('[data-download-page]');
+  if (root) {
+    const apiUrl = root.dataset.api;
+    const rawLocale: 'zh-cn' | 'en' = root.dataset.locale === 'en' ? 'en' : 'zh-cn';
+    const fallbackHint = root.dataset.fallbackHint ?? '';
+    const apkLabel = root.dataset.apkLabel ?? 'Download APK';
+    const sourceLabel = root.dataset.sourceLabel ?? 'Source Archive';
+    const untranslatedNote = root.dataset.untranslatedNote ?? '';
+    const localMap = readLocalChangelogsMap(root);
+
+    const versionEl = root.querySelector<HTMLElement>('[data-dl-version]');
+    const statusEl = root.querySelector<HTMLElement>('[data-dl-status]');
+    const apkBtn = root.querySelector<HTMLAnchorElement>('[data-dl-apk]');
+    const sourceBtn = root.querySelector<HTMLAnchorElement>('[data-dl-source]');
+    const releaseUrlBtn = root.querySelector<HTMLAnchorElement>('[data-dl-release-url]');
+    const changelogEl = root.querySelector<HTMLElement>('[data-dl-changelog]');
+
+    const showFallback = () => {
+      if (statusEl && fallbackHint) {
+        statusEl.textContent = fallbackHint;
+        statusEl.hidden = false;
+      }
+    };
+
+    if (apiUrl) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4500);
+
+      fetch(apiUrl, {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data || typeof data !== 'object') {
+            showFallback();
+            return;
+          }
+
+          const tag = typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
+          const releaseUrl = isSafeGithubUrl(data.html_url) ? data.html_url : '';
+          const body = typeof data.body === 'string' ? data.body.trim() : '';
+          const assets = Array.isArray(data.assets) ? data.assets : [];
+
+          if (tag && versionEl) versionEl.textContent = tag;
+          if (releaseUrl && releaseUrlBtn) releaseUrlBtn.href = releaseUrl;
+
+          type Asset = { name?: unknown; browser_download_url?: unknown; size?: unknown };
+          const apk = assets.find(
+            (a: Asset) =>
+              typeof a?.name === 'string' &&
+              a.name.toLowerCase().endsWith('.apk') &&
+              isSafeGithubUrl(a.browser_download_url)
+          );
+          const sourceZip = assets.find(
+            (a: Asset) =>
+              typeof a?.name === 'string' &&
+              a.name.toLowerCase().endsWith('-source.zip') &&
+              isSafeGithubUrl(a.browser_download_url)
+          );
+
+          if (apk && isSafeGithubUrl(apk.browser_download_url) && apkBtn) {
+            apkBtn.href = apk.browser_download_url;
+            const span = apkBtn.querySelector('span');
+            if (span) span.textContent = tag ? `${apkLabel} ${tag}` : apkLabel;
+          } else if (releaseUrl && apkBtn) {
+            apkBtn.href = releaseUrl;
+          }
+
+          if (sourceZip && isSafeGithubUrl(sourceZip.browser_download_url) && sourceBtn) {
+            sourceBtn.href = sourceZip.browser_download_url;
+            sourceBtn.hidden = false;
+            sourceBtn.classList.remove('hidden');
+            sourceBtn.classList.add('inline-flex');
+            const span = sourceBtn.querySelector('span');
+            if (span) {
+              const sizeStr = typeof sourceZip.size === 'number' ? formatBytes(sourceZip.size) : '';
+              span.textContent = sizeStr ? `${sourceLabel} (${sizeStr})` : sourceLabel;
+            }
+          }
+
+          if (changelogEl) {
+            renderSmartReleaseBody(changelogEl, {
+              liveBody: body,
+              tag,
+              locale: rawLocale,
+              localMap,
+              untranslatedNote,
+            });
+          }
+        })
+        .catch(showFallback)
+        .finally(() => {
+          window.clearTimeout(timer);
+        });
+    }
+  }
+</script>

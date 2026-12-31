@@ -1,0 +1,40 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Header from './Header.astro';
+import ScrollCinema from './ScrollCinema.astro';
+import Features from './Features.astro';
+import Requirements from './Requirements.astro';
+import DownloadOpenSource from './DownloadOpenSource.astro';
+import Footer from './Footer.astro';
+import { zhCopy } from '../i18n/zh';
+import { enCopy } from '../i18n/en';
+import type { Locale } from '../i18n/types';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const copy = locale === 'zh-cn' ? zhCopy : enCopy;
+const homeHref = locale === 'zh-cn' ? '/' : '/en/';
+const alternateHref = locale === 'zh-cn' ? '/en/' : '/';
+const alternateLocale = locale === 'zh-cn' ? 'en' : 'zh-CN';
+---
+
+<BaseLayout
+  locale={locale}
+  title={copy.meta.title}
+  description={copy.meta.description}
+  currentHref={homeHref}
+  alternateHref={alternateHref}
+  alternateLocale={alternateLocale}
+>
+  <Header copy={copy} homeHref={homeHref} activeNav="overview" />
+  <main>
+    <ScrollCinema copy={copy} locale={locale} />
+    <Features copy={copy} locale={locale} />
+    <Requirements copy={copy} />
+    <DownloadOpenSource copy={copy} />
+  </main>
+  <Footer copy={copy} homeHref={homeHref} />
+</BaseLayout>

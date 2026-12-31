@@ -9,7 +9,8 @@
     <string name="picker_clear_search">清除搜索</string>
     <string name="picker_close">关闭</string>
     <string name="picker_empty">未找到匹配应用</string>
-    <string name="profile_badge">分身</string>
+    <string name="profile_badge">分身%1$d</string>
+    <string name="picker_app_count">%1$d</string>
     <string name="tile_open_picker">选择小窗应用</string>
     <string name="sidebar_open_picker">打开侧边栏</string>
     <string name="notification_bridge_channel">小窗应用通知</string>
@@ -23,4 +24,221 @@
     <string name="request_overlay_permission_fail">无法跳转设置，请手动开启 MiniWindow 悬浮窗权限</string>
     <string name="require_accessibility">请先开启无障碍保活服务</string>
     <string name="require_foreground">请确保前台保活服务正在运行</string>
+
+    <!-- 通用 -->
+    <string name="common_refresh_status">刷新状态</string>
+    <string name="common_status_refreshed">已刷新状态</string>
+    <string name="common_restore_defaults">恢复默认</string>
+    <string name="common_grant">去授权</string>
+    <string name="common_close">关闭</string>
+    <string name="common_exit">退出</string>
+    <string name="common_agree">同意</string>
+    <string name="common_clear">清除</string>
+    <string name="common_count_items">%1$d 个</string>
+
+    <!-- 隐私声明 -->
+    <string name="privacy_title">隐私声明</string>
+    <string name="privacy_body">MiniWindow 在本机保存窗口设置和你选择的应用列表。\n\n无障碍服务用于维持侧边栏和快捷入口。开启通知小窗后，MiniWindow 在本机处理所选应用的通知，以添加小窗入口。</string>
+
+    <!-- 首页 -->
+    <string name="home_metric_xposed">Xposed</string>
+    <string name="home_metric_service">小窗服务</string>
+    <string name="home_metric_keepalive">保活模式</string>
+    <string name="home_status_active">已激活</string>
+    <string name="home_status_inactive">未激活</string>
+    <string name="home_status_connected">已连接</string>
+    <string name="home_status_disconnected">未连接</string>
+    <string name="home_mode_accessibility">无障碍</string>
+    <string name="home_mode_foreground">前台通知</string>
+    <string name="home_alert_overlay_title">缺少悬浮窗权限</string>
+    <string name="home_alert_overlay_subtitle">用于展示小窗与侧边栏</string>
+    <string name="home_alert_service_title">小窗服务未连接</string>
+    <string name="home_alert_service_subtitle">确认已在管理器勾选系统框架</string>
+    <string name="home_alert_service_retry">重连</string>
+    <string name="home_alert_service_details">详情</string>
+    <string name="home_alert_kernel_outdated">重启后启用新版内核</string>
+    <string name="home_alert_kernel_mismatched">重启后切换内核版本</string>
+    <string name="home_alert_kernel_subtitle">系统仍在运行内核构建 %1$d，当前应用内置内核构建 %2$d。请保存当前工作后重启手机，再查看连接状态。</string>
+    <string name="home_alert_accessibility_off">无障碍保活未开启</string>
+    <string name="home_alert_foreground_off">前台保活未运行</string>
+    <string name="home_alert_keepalive_subtitle">侧边栏需要保活通道</string>
+    <string name="home_alert_keepalive_action">去配置</string>
+    <string name="home_group_window">小窗</string>
+    <string name="home_group_experience">外观与指南</string>
+    <string name="home_group_system">系统</string>
+
+    <!-- 窗口与布局 -->
+    <string name="layout_title">窗口与布局</string>
+    <string name="layout_group_limits">多窗数量</string>
+    <string name="layout_unlimited">不限制最高窗口数</string>
+    <string name="layout_unlimited_subtitle">关闭后超过上限时将最早小窗退回后台</string>
+    <string name="layout_max_windows">最高同时窗口数</string>
+    <string name="layout_max_windows_unit">个</string>
+    <string name="layout_group_sizes">窗口尺寸</string>
+    <string name="layout_portrait_ratio">竖屏窗口比例</string>
+    <string name="layout_landscape_ratio">横屏窗口比例</string>
+    <string name="layout_mini_ratio">迷你窗比例</string>
+    <string name="layout_group_behavior">窗口行为</string>
+    <string name="layout_lock_rotation">锁定小窗方向</string>
+    <string name="layout_lock_rotation_subtitle">忽略应用自动横竖屏请求，仍可点菜单旋转</string>
+    <string name="layout_reset_overlay">重置位置与大小</string>
+    <string name="layout_reset_overlay_summary">清除记住的窗口宽度、层叠顺序与侧边栏位置</string>
+    <string name="layout_reset_overlay_message">清除已保存的小窗默认宽度记忆、层叠序号与侧边栏纵坐标。</string>
+    <string name="layout_reset_overlay_confirm">重置</string>
+    <string name="layout_reset_overlay_done">已重置位置与大小</string>
+    <string name="layout_reset_defaults_title">恢复默认参数</string>
+    <string name="layout_reset_defaults_message">将多窗数量上限、窗口比例、方向锁定与记住的位置恢复为默认值。</string>
+    <string name="layout_reset_defaults_done">已恢复默认布局</string>
+
+    <!-- 帧率与性能 -->
+    <string name="fps_title">帧率与性能</string>
+    <string name="fps_tier_focused">焦点小窗</string>
+    <string name="fps_tier_focused_subtitle">正在交互的前台小窗</string>
+    <string name="fps_tier_unfocused">非焦点小窗</string>
+    <string name="fps_tier_unfocused_subtitle">停靠旁观的次要小窗</string>
+    <string name="fps_tier_mini">迷你窗</string>
+    <string name="fps_tier_mini_subtitle">缩小挂起的缩略小窗</string>
+    <string name="fps_follow_system">跟随系统</string>
+    <string name="fps_track_auto">自动</string>
+    <string name="fps_value_format">%1$d fps</string>
+    <string name="fps_group_profiles">性能策略</string>
+    <string name="fps_profile_smooth">流畅优先</string>
+    <string name="fps_profile_smooth_subtitle">全跟随系统</string>
+    <string name="fps_profile_balanced">均衡省电</string>
+    <string name="fps_profile_balanced_subtitle">不限 / 30 / 20</string>
+    <string name="fps_profile_battery">长效续航</string>
+    <string name="fps_profile_battery_subtitle">60 / 30 / 15</string>
+    <string name="fps_group_tiers">分状态上限</string>
+    <string name="fps_custom_label">自定义帧率</string>
+    <string name="fps_reset_title">恢复默认帧率</string>
+    <string name="fps_reset_message">将焦点小窗、非焦点小窗和迷你窗帧率恢复为跟随系统刷新率。</string>
+    <string name="fps_reset_done">已恢复默认帧率</string>
+
+    <!-- 快捷与通知 -->
+    <string name="sidebar_notify_title">快捷与通知</string>
+    <string name="sidebar_group_global">全局侧边栏</string>
+    <string name="sidebar_enable_subtitle">屏幕边缘呼出快捷应用</string>
+    <string name="sidebar_need_overlay_title">需要悬浮窗权限</string>
+    <string name="sidebar_need_overlay_message">授予悬浮窗权限后，才能在屏幕边缘显示全局侧边栏。</string>
+    <string name="sidebar_need_accessibility_title">需要无障碍保活</string>
+    <string name="sidebar_need_accessibility_message">当前为无障碍保活模式，开启无障碍服务后才能显示全局侧边栏。</string>
+    <string name="sidebar_need_accessibility_action">前往设置</string>
+    <string name="sidebar_enabled_toast">侧边栏已开启</string>
+    <string name="sidebar_edge_left">左侧停靠</string>
+    <string name="sidebar_edge_right">右侧停靠</string>
+    <string name="sidebar_opacity">侧边栏不透明度</string>
+    <string name="sidebar_quick_apps">快捷应用</string>
+    <string name="sidebar_sort_apps">快捷应用排序</string>
+    <string name="notify_group_bridge">通知接管</string>
+    <string name="notify_enable">通知小窗打开</string>
+    <string name="notify_enable_subtitle">通知栏附带小窗回复入口</string>
+    <string name="notify_need_listener_title">需要通知使用权</string>
+    <string name="notify_need_listener_message">授权通知使用权后，可为选定应用通知添加小窗打开按钮。</string>
+    <string name="notify_enabled_toast">通知接管已开启</string>
+    <string name="notify_target_apps">接管通知应用</string>
+
+    <!-- 外观 -->
+    <string name="appearance_title">外观</string>
+    <string name="appearance_group_window">小窗显示</string>
+    <string name="appearance_custom_dpi">自定义小窗 DPI</string>
+    <string name="appearance_custom_dpi_on">当前 %1$d dpi</string>
+    <string name="appearance_custom_dpi_off">跟随系统默认 DPI</string>
+    <string name="appearance_dpi_label">界面缩放 DPI</string>
+    <string name="appearance_dpi_helper">数值越小内容越多，越大元素越大</string>
+    <string name="appearance_dim_label">背景压暗强度</string>
+    <string name="appearance_dim_helper">聚焦小窗时压暗后方画面</string>
+    <string name="appearance_group_app">应用界面</string>
+    <string name="appearance_live_blur">实时渐进模糊</string>
+    <string name="appearance_live_blur_subtitle">关闭后顶底栏使用平滑渐变</string>
+    <string name="appearance_language">语言</string>
+    <string name="appearance_language_system">跟随系统</string>
+    <string name="appearance_language_system_summary">与 Android 系统或单应用语言保持一致</string>
+    <string name="appearance_language_zh">简体中文</string>
+    <string name="appearance_language_zh_summary">Simplified Chinese</string>
+    <string name="appearance_language_en">English</string>
+    <string name="appearance_language_en_summary">英文界面</string>
+
+    <!-- 手势说明 -->
+    <string name="guide_title">手势说明</string>
+    <string name="guide_group_launch">唤起小窗</string>
+    <string name="guide_swipe_title">上滑悬停进入小窗</string>
+    <string name="guide_swipe_desc">从应用底部上滑并悬停，提示变为「松手小窗」时松手即可切换（适配 Launcher3 / Pixel Launcher）。</string>
+    <string name="guide_sidebar_title">侧边栏与快捷磁贴</string>
+    <string name="guide_sidebar_desc">轻点或向内滑动屏幕边缘提手唤出应用列表，也可在下拉快捷磁贴中点击「选择小窗应用」。</string>
+    <string name="guide_group_window">窗口操控</string>
+    <string name="guide_pill_title">顶部三点拖动与菜单</string>
+    <string name="guide_pill_desc">按住顶部三点拖动移动位置；轻点展开「放大 · 迷你 · 关闭 · 旋转」菜单；双击快速缩成迷你窗。</string>
+    <string name="guide_edges_title">快捷全屏与退入后台</string>
+    <string name="guide_edges_desc">按住顶部三点拖至屏幕顶端继续上滑恢复全屏，拖至屏幕底端继续下滑退入后台。</string>
+    <string name="guide_group_resize">缩放与收纳</string>
+    <string name="guide_corner_title">底角自由缩放</string>
+    <string name="guide_corner_desc">拖动左下角或右下角圆角提手无级调整尺寸；向内缩至最小时松手自动转为迷你窗。</string>
+    <string name="guide_mini_title">迷你窗与贴边收纳</string>
+    <string name="guide_mini_desc">多个迷你窗自动上下错开，轻点恢复普通窗；推向屏幕边缘可合为单一提手，轻点或向内拖出。</string>
+
+    <!-- 服务与权限 -->
+    <string name="perm_title">服务与权限</string>
+    <string name="perm_group_status">模块运行状态</string>
+    <string name="perm_xposed_title">Xposed 模块</string>
+    <string name="perm_xposed_scope_title">Xposed 作用域</string>
+    <string name="perm_xposed_scope_body">在 LSPosed / Vector 管理器中启用 MiniWindow，勾选以下作用域并重启设备：\n\n• android（系统框架）\n• com.android.systemui（系统界面）\n• MiniWindow（模块自身）\n• 系统桌面（NexusLauncher / Launcher3）</string>
+    <string name="perm_got_it">知道了</string>
+    <string name="perm_service_title">系统小窗服务</string>
+    <string name="perm_service_summary">点击重新检测连接</string>
+    <string name="perm_service_connected_toast">服务已连接</string>
+    <string name="perm_service_disconnected_toast">服务未连接，正在重试</string>
+    <string name="perm_group_keepalive">保活模式</string>
+    <string name="perm_keepalive_type">保活服务类型</string>
+    <string name="perm_keepalive_accessibility">无障碍服务</string>
+    <string name="perm_keepalive_accessibility_summary">推荐，后台存活稳定性更高</string>
+    <string name="perm_keepalive_foreground">前台通知服务</string>
+    <string name="perm_keepalive_foreground_summary">无需无障碍，通过常驻通知保活</string>
+    <string name="perm_switched_accessibility">已切换为无障碍模式</string>
+    <string name="perm_enable_accessibility_first">请先开启无障碍服务</string>
+    <string name="perm_pending_foreground_switch">关闭无障碍后将自动切换为前台通知模式</string>
+    <string name="perm_switched_foreground">已切换为前台通知模式</string>
+    <string name="perm_hide_recents">从最近任务隐藏</string>
+    <string name="perm_hide_recents_subtitle">在多任务视图中隐藏 MiniWindow 卡片</string>
+    <string name="perm_group_permissions">系统权限</string>
+    <string name="perm_overlay">悬浮窗权限</string>
+    <string name="perm_accessibility">无障碍服务</string>
+    <string name="perm_notification_listener">通知使用权</string>
+    <string name="perm_granted">已授权</string>
+    <string name="perm_not_granted">未授权</string>
+    <string name="perm_running">运行中</string>
+    <string name="perm_off">未开启</string>
+    <string name="perm_optional">可选</string>
+
+    <!-- 关于 -->
+    <string name="about_title">关于</string>
+    <string name="about_tagline">基于 Android 16 开发的小窗软件，为原生安卓及类原生应用提供小窗功能适配</string>
+    <string name="about_developer">开发者</string>
+    <string name="about_repository">开源仓库</string>
+    <string name="about_running_kernel">运行中的内核</string>
+    <string name="about_kernel_disconnected">未连接</string>
+    <string name="about_kernel_unknown">版本未知</string>
+    <string name="about_kernel_matched">MiniWindow Core · %1$d</string>
+    <string name="about_kernel_pending_reboot">构建 %1$d → %2$d · 待重启</string>
+    <string name="about_group_licenses">开源与许可</string>
+    <string name="about_license_notice">开源声明与许可说明</string>
+    <string name="about_license_notice_summary">项目许可、组件归属与版权信息</string>
+    <string name="about_license_gpl_summary">GPL v3 或更高版本 · 可修改与再分发</string>
+    <string name="about_license_haze">Haze 1.3.1 · 渲染说明</string>
+    <string name="about_license_deps">Android 运行依赖与版本</string>
+    <string name="about_license_footer">MiniWindow 由 JiuShuIn 开发维护。软件按现状提供，不附带担保。组件许可与版权说明见「开源声明与许可说明」，对应源码与 APK 一同发布。</string>
+    <string name="about_third_party_licenses">第三方许可证</string>
+    <string name="about_license_loading">正在读取…</string>
+    <string name="about_license_error">读取失败，请查看随源码提供的 LICENSE 和 NOTICE。</string>
+
+    <!-- 应用选择与排序 -->
+    <string name="apps_select_all">全选</string>
+    <string name="apps_deselect_all">取消全选</string>
+    <string name="apps_all_selected">当前列表已选完</string>
+    <string name="apps_added_count">已添加 %1$d 项</string>
+    <string name="apps_cleared">已清空选择</string>
+    <string name="apps_search_hint">搜索应用名或包名</string>
+    <string name="apps_clone_notice">同一应用只能接管一个用户的通知。选中分身后，主应用会自动取消选择。</string>
+    <string name="sort_empty">尚未添加快捷应用</string>
+    <string name="sort_move_up">上移</string>
+    <string name="sort_move_down">下移</string>
 </resources>

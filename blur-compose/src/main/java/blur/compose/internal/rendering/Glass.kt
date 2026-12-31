@@ -4,6 +4,7 @@
 
 package blur.compose.internal.rendering
 
+import android.os.Build
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -18,6 +19,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
@@ -75,6 +77,8 @@ internal class GlassArea {
    */
   var contentLayer: GraphicsLayer? by mutableStateOf(null)
     internal set
+
+  internal var coordinates: LayoutCoordinates? = null
 
   internal val bounds: Rect? get() = when {
     size.isSpecified && positionOnScreen.isSpecified -> Rect(positionOnScreen, size)
@@ -176,6 +180,7 @@ internal object GlassDefaults {
   fun blurEnabled(): Boolean = isBlurEnabledByDefault()
 }
 
+@OptIn(ExperimentalGlassApi::class)
 internal data class GlassSourceElement(
   val state: GlassState,
   val zIndex: Float = 0f,
@@ -196,3 +201,11 @@ internal data class GlassSourceElement(
     properties["key"] = key
   }
 }
+
+/**
+ * By default we only enable blurring on SDK Level 32 and above, at the moment. You can override
+ * this via [GlassEffectScope.blurEnabled] if required.
+ *
+ * See https://github.com/chrisbanes/haze/issues/77 for more details.
+ */
+internal fun isBlurEnabledByDefault(): Boolean = Build.VERSION.SDK_INT >= 32

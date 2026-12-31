@@ -9,7 +9,8 @@
     <string name="picker_clear_search">Clear search</string>
     <string name="picker_close">Close</string>
     <string name="picker_empty">No matching apps</string>
-    <string name="profile_badge">User</string>
+    <string name="profile_badge">User%1$d</string>
+    <string name="picker_app_count">%1$d</string>
     <string name="tile_open_picker">Open MiniWindow picker</string>
     <string name="sidebar_open_picker">Open sidebar</string>
     <string name="notification_bridge_channel">Window app notifications</string>
@@ -23,4 +24,221 @@
     <string name="request_overlay_permission_fail">Unable to open settings, please grant overlay permission manually</string>
     <string name="require_accessibility">Please enable accessibility service first</string>
     <string name="require_foreground">Please make sure foreground service is running</string>
+
+    <!-- Common UI -->
+    <string name="common_refresh_status">Refresh status</string>
+    <string name="common_status_refreshed">Status refreshed</string>
+    <string name="common_restore_defaults">Reset defaults</string>
+    <string name="common_grant">Grant</string>
+    <string name="common_close">Close</string>
+    <string name="common_exit">Exit</string>
+    <string name="common_agree">Agree</string>
+    <string name="common_clear">Clear</string>
+    <string name="common_count_items">%1$d</string>
+
+    <!-- Privacy modal -->
+    <string name="privacy_title">Privacy notice</string>
+    <string name="privacy_body">MiniWindow stores window settings and your selected app lists locally on this device.\n\nThe accessibility service keeps the sidebar and quick entry running. When notification handoff is enabled, MiniWindow processes notifications from selected apps locally to add an open-in-window action.</string>
+
+    <!-- Home screen -->
+    <string name="home_metric_xposed">Xposed</string>
+    <string name="home_metric_service">Service</string>
+    <string name="home_metric_keepalive">Keep-alive</string>
+    <string name="home_status_active">Active</string>
+    <string name="home_status_inactive">Inactive</string>
+    <string name="home_status_connected">Connected</string>
+    <string name="home_status_disconnected">Offline</string>
+    <string name="home_mode_accessibility">Accessibility</string>
+    <string name="home_mode_foreground">Notification</string>
+    <string name="home_alert_overlay_title">Overlay permission needed</string>
+    <string name="home_alert_overlay_subtitle">Required for floating windows and sidebar</string>
+    <string name="home_alert_service_title">Window service disconnected</string>
+    <string name="home_alert_service_subtitle">Enable system framework scope in manager</string>
+    <string name="home_alert_service_retry">Reconnect</string>
+    <string name="home_alert_service_details">Details</string>
+    <string name="home_alert_kernel_outdated">Reboot to activate new kernel</string>
+    <string name="home_alert_kernel_mismatched">Reboot to switch kernel version</string>
+    <string name="home_alert_kernel_subtitle">Running kernel build %1$d, app expects %2$d. Save your work and reboot, then check again.</string>
+    <string name="home_alert_accessibility_off">Accessibility keep-alive off</string>
+    <string name="home_alert_foreground_off">Foreground keep-alive stopped</string>
+    <string name="home_alert_keepalive_subtitle">Sidebar needs an active keep-alive channel</string>
+    <string name="home_alert_keepalive_action">Configure</string>
+    <string name="home_group_window">Window</string>
+    <string name="home_group_experience">Appearance &amp; guide</string>
+    <string name="home_group_system">System</string>
+
+    <!-- Window layout screen -->
+    <string name="layout_title">Window &amp; layout</string>
+    <string name="layout_group_limits">Window limit</string>
+    <string name="layout_unlimited">Unlimited windows</string>
+    <string name="layout_unlimited_subtitle">When off, the oldest window moves to background</string>
+    <string name="layout_max_windows">Max concurrent windows</string>
+    <string name="layout_max_windows_unit" />
+    <string name="layout_group_sizes">Window sizes</string>
+    <string name="layout_portrait_ratio">Portrait width ratio</string>
+    <string name="layout_landscape_ratio">Landscape width ratio</string>
+    <string name="layout_mini_ratio">Mini window ratio</string>
+    <string name="layout_group_behavior">Behavior</string>
+    <string name="layout_lock_rotation">Lock window orientation</string>
+    <string name="layout_lock_rotation_subtitle">Ignore app orientation requests; still rotatable from menu</string>
+    <string name="layout_reset_overlay">Reset position &amp; size</string>
+    <string name="layout_reset_overlay_summary">Clear saved widths, cascade order and sidebar position</string>
+    <string name="layout_reset_overlay_message">Clear saved default window width, cascade order and sidebar vertical offset.</string>
+    <string name="layout_reset_overlay_confirm">Reset</string>
+    <string name="layout_reset_overlay_done">Position and size reset</string>
+    <string name="layout_reset_defaults_title">Reset default layout</string>
+    <string name="layout_reset_defaults_message">Restore window limit, size ratios, orientation lock and saved positions to defaults.</string>
+    <string name="layout_reset_defaults_done">Layout defaults restored</string>
+
+    <!-- Frame rate settings screen -->
+    <string name="fps_title">Frame rate &amp; performance</string>
+    <string name="fps_tier_focused">Focused</string>
+    <string name="fps_tier_focused_subtitle">Foreground interactive window</string>
+    <string name="fps_tier_unfocused">Unfocused</string>
+    <string name="fps_tier_unfocused_subtitle">Docked secondary window</string>
+    <string name="fps_tier_mini">Mini</string>
+    <string name="fps_tier_mini_subtitle">Collapsed thumbnail window</string>
+    <string name="fps_follow_system">System</string>
+    <string name="fps_track_auto">Auto</string>
+    <string name="fps_value_format">%1$d fps</string>
+    <string name="fps_group_profiles">Performance presets</string>
+    <string name="fps_profile_smooth">Smooth</string>
+    <string name="fps_profile_smooth_subtitle">All system</string>
+    <string name="fps_profile_balanced">Balanced</string>
+    <string name="fps_profile_balanced_subtitle">Max / 30 / 20</string>
+    <string name="fps_profile_battery">Battery</string>
+    <string name="fps_profile_battery_subtitle">60 / 30 / 15</string>
+    <string name="fps_group_tiers">Per-state limits</string>
+    <string name="fps_custom_label">Custom frame rate</string>
+    <string name="fps_reset_title">Reset frame rates</string>
+    <string name="fps_reset_message">Restore focused, unfocused and mini window frame rates to follow the system refresh rate.</string>
+    <string name="fps_reset_done">Frame rate defaults restored</string>
+
+    <!-- Sidebar & notification screen -->
+    <string name="sidebar_notify_title">Shortcuts &amp; notifications</string>
+    <string name="sidebar_group_global">Global sidebar</string>
+    <string name="sidebar_enable_subtitle">Swipe from screen edge for quick apps</string>
+    <string name="sidebar_need_overlay_title">Overlay permission needed</string>
+    <string name="sidebar_need_overlay_message">Grant overlay permission to display the global sidebar on the screen edge.</string>
+    <string name="sidebar_need_accessibility_title">Accessibility keep-alive needed</string>
+    <string name="sidebar_need_accessibility_message">Accessibility mode is selected. Enable the accessibility service to show the sidebar.</string>
+    <string name="sidebar_need_accessibility_action">Open settings</string>
+    <string name="sidebar_enabled_toast">Sidebar enabled</string>
+    <string name="sidebar_edge_left">Left edge</string>
+    <string name="sidebar_edge_right">Right edge</string>
+    <string name="sidebar_opacity">Sidebar opacity</string>
+    <string name="sidebar_quick_apps">Quick apps</string>
+    <string name="sidebar_sort_apps">Sort quick apps</string>
+    <string name="notify_group_bridge">Notification handoff</string>
+    <string name="notify_enable">Open notifications in window</string>
+    <string name="notify_enable_subtitle">Add an open-in-window action to notifications</string>
+    <string name="notify_need_listener_title">Notification access needed</string>
+    <string name="notify_need_listener_message">Grant notification access to add open-in-window actions for selected apps.</string>
+    <string name="notify_enabled_toast">Notification handoff enabled</string>
+    <string name="notify_target_apps">Notification apps</string>
+
+    <!-- Appearance screen -->
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_group_window">Window display</string>
+    <string name="appearance_custom_dpi">Custom window DPI</string>
+    <string name="appearance_custom_dpi_on">Current %1$d dpi</string>
+    <string name="appearance_custom_dpi_off">Follow system DPI</string>
+    <string name="appearance_dpi_label">Display scaling DPI</string>
+    <string name="appearance_dpi_helper">Lower shows more content; higher enlarges elements</string>
+    <string name="appearance_dim_label">Background dimming</string>
+    <string name="appearance_dim_helper">Dim content behind a focused window</string>
+    <string name="appearance_group_app">App interface</string>
+    <string name="appearance_live_blur">Live progressive blur</string>
+    <string name="appearance_live_blur_subtitle">Use smooth gradients on bars when disabled</string>
+    <string name="appearance_language">Language</string>
+    <string name="appearance_language_system">Follow system</string>
+    <string name="appearance_language_system_summary">Match Android system or per-app language</string>
+    <string name="appearance_language_zh">简体中文</string>
+    <string name="appearance_language_zh_summary">Simplified Chinese</string>
+    <string name="appearance_language_en">English</string>
+    <string name="appearance_language_en_summary">Default English interface</string>
+
+    <!-- Gesture guide screen -->
+    <string name="guide_title">Gestures</string>
+    <string name="guide_group_launch">Launching</string>
+    <string name="guide_swipe_title">Swipe up &amp; hold to open</string>
+    <string name="guide_swipe_desc">Swipe up from the bottom of an app and pause until the hint reads \"Release to window\", then lift (Launcher3 / Pixel Launcher).</string>
+    <string name="guide_sidebar_title">Sidebar &amp; quick tile</string>
+    <string name="guide_sidebar_desc">Tap or pull the edge handle inward to open the picker, or tap \"Open MiniWindow picker\" in Quick Settings.</string>
+    <string name="guide_group_window">Window controls</string>
+    <string name="guide_pill_title">Top pill drag &amp; menu</string>
+    <string name="guide_pill_desc">Drag the top three-dot pill to move; tap to open Fullscreen · Mini · Close · Rotate; double-tap to shrink to mini.</string>
+    <string name="guide_edges_title">Quick fullscreen &amp; background</string>
+    <string name="guide_edges_desc">Drag the top pill past the top edge to restore fullscreen, or past the bottom edge to send to background.</string>
+    <string name="guide_group_resize">Resize &amp; dock</string>
+    <string name="guide_corner_title">Free corner resizing</string>
+    <string name="guide_corner_desc">Drag either bottom corner arc handle to resize continuously; shrink to minimum and release to enter mini mode.</string>
+    <string name="guide_mini_title">Mini windows &amp; edge dock</string>
+    <string name="guide_mini_desc">Multiple mini windows stagger automatically; tap to restore or push to a screen edge to collapse into one handle.</string>
+
+    <!-- Permissions & service screen -->
+    <string name="perm_title">Services &amp; permissions</string>
+    <string name="perm_group_status">Module status</string>
+    <string name="perm_xposed_title">Xposed module</string>
+    <string name="perm_xposed_scope_title">Xposed scope</string>
+    <string name="perm_xposed_scope_body">Enable MiniWindow in LSPosed / Vector, select these scopes, and reboot:\n\n• android (System Framework)\n• com.android.systemui (System UI)\n• MiniWindow (self)\n• Launcher (NexusLauncher / Launcher3)</string>
+    <string name="perm_got_it">Got it</string>
+    <string name="perm_service_title">System window service</string>
+    <string name="perm_service_summary">Tap to recheck connection</string>
+    <string name="perm_service_connected_toast">Service connected</string>
+    <string name="perm_service_disconnected_toast">Service disconnected, retrying</string>
+    <string name="perm_group_keepalive">Keep-alive mode</string>
+    <string name="perm_keepalive_type">Keep-alive service</string>
+    <string name="perm_keepalive_accessibility">Accessibility service</string>
+    <string name="perm_keepalive_accessibility_summary">Recommended for better background stability</string>
+    <string name="perm_keepalive_foreground">Foreground notification</string>
+    <string name="perm_keepalive_foreground_summary">No accessibility needed; stays alive with a notification</string>
+    <string name="perm_switched_accessibility">Switched to accessibility mode</string>
+    <string name="perm_enable_accessibility_first">Enable the accessibility service first</string>
+    <string name="perm_pending_foreground_switch">Will switch to foreground mode after accessibility is disabled</string>
+    <string name="perm_switched_foreground">Switched to foreground mode</string>
+    <string name="perm_hide_recents">Hide from recents</string>
+    <string name="perm_hide_recents_subtitle">Exclude MiniWindow card from the overview switcher</string>
+    <string name="perm_group_permissions">System permissions</string>
+    <string name="perm_overlay">Display over other apps</string>
+    <string name="perm_accessibility">Accessibility service</string>
+    <string name="perm_notification_listener">Notification access</string>
+    <string name="perm_granted">Granted</string>
+    <string name="perm_not_granted">Not granted</string>
+    <string name="perm_running">Running</string>
+    <string name="perm_off">Off</string>
+    <string name="perm_optional">Optional</string>
+
+    <!-- About screen -->
+    <string name="about_title">About</string>
+    <string name="about_tagline">Built on Android 16, bringing multi-tasking freeform windows to stock and near-stock Android.</string>
+    <string name="about_developer">Developer</string>
+    <string name="about_repository">Source repository</string>
+    <string name="about_running_kernel">Running kernel</string>
+    <string name="about_kernel_disconnected">Offline</string>
+    <string name="about_kernel_unknown">Unknown</string>
+    <string name="about_kernel_matched">MiniWindow Core · %1$d</string>
+    <string name="about_kernel_pending_reboot">Build %1$d → %2$d · Reboot</string>
+    <string name="about_group_licenses">Open source &amp; licenses</string>
+    <string name="about_license_notice">Open-source notices</string>
+    <string name="about_license_notice_summary">Project license, attribution and copyright details</string>
+    <string name="about_license_gpl_summary">GPL v3 or later · Modify &amp; redistribute</string>
+    <string name="about_license_haze">Haze 1.3.1 · Renderer notice</string>
+    <string name="about_license_deps">Android runtime dependencies</string>
+    <string name="about_license_footer">Developed and maintained by JiuShuIn. Provided as-is without warranty. See open-source notices for component attributions; corresponding source ships alongside each APK.</string>
+    <string name="about_third_party_licenses">Third-party licenses</string>
+    <string name="about_license_loading">Loading…</string>
+    <string name="about_license_error">Failed to load. Refer to LICENSE and NOTICE in the source archive.</string>
+
+    <!-- App selection & sorting screens -->
+    <string name="apps_select_all">Select all</string>
+    <string name="apps_deselect_all">Deselect all</string>
+    <string name="apps_all_selected">All visible apps already selected</string>
+    <string name="apps_added_count">Added %1$d items</string>
+    <string name="apps_cleared">Selection cleared</string>
+    <string name="apps_search_hint">Search app name or package</string>
+    <string name="apps_clone_notice">Only one profile per app can bridge notifications. Selecting a clone deselects the main profile.</string>
+    <string name="sort_empty">No quick apps added yet</string>
+    <string name="sort_move_up">Move up</string>
+    <string name="sort_move_down">Move down</string>
 </resources>

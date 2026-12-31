@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.astro/
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Generated at build time from repository root README.md, README_EN.md and docx/
+src/content/docs/
+src/generated/
+public/docs-media/

@@ -1,0 +1,105 @@
+---
+import { AUTHOR_URL, REPO_URL } from '../../data/project';
+
+const isEn = Astro.locals.starlightRoute?.locale === 'en';
+const homeHref = isEn ? '/en/' : '/';
+const label = isEn ? 'Website' : '返回官网';
+const githubLabel = 'GitHub';
+const repoLabel = isEn ? 'Repository' : '仓库';
+const devLabel = isEn ? 'Developer' : '开发者';
+const repoMobileLabel = isEn ? 'GitHub Repository' : 'GitHub 仓库';
+const devMobileLabel = isEn ? 'Developer Profile' : '开发者主页';
+---
+
+<a href={homeHref} class="mw-docs-home-link">
+  <span aria-hidden="true">←</span>
+  <span>{label}</span>
+</a>
+
+<!-- Desktop GitHub hover/click dropdown -->
+<div class="mw-docs-gh-desktop" data-github-menu data-open="false">
+  <button
+    type="button"
+    data-github-trigger
+    aria-label={githubLabel}
+    aria-haspopup="menu"
+    aria-expanded="false"
+    class="mw-docs-gh-trigger"
+  >
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.74.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.56 2.56 0 0 1 .76-1.6c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.3 4.3 0 0 1 .12-3.17s1-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23a4.3 4.3 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.23 3.22c0 4.61-2.81 5.63-5.48 5.92a2.86 2.86 0 0 1 .82 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z" />
+    </svg>
+  </button>
+
+  <div
+    data-github-popover
+    role="menu"
+    aria-hidden="true"
+    aria-label={githubLabel}
+    class="mw-docs-gh-popover"
+  >
+    <a
+      href={REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      role="menuitem"
+      class="mw-docs-gh-item"
+    >
+      <span class="mw-docs-gh-icon">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+          <path d="M8 7h6" />
+        </svg>
+      </span>
+      <span class="mw-docs-gh-text">
+        <span class="mw-docs-gh-label">{repoLabel}</span>
+        <span class="mw-docs-gh-sub">MiniWindow</span>
+      </span>
+      <span aria-hidden="true" class="mw-docs-gh-arrow">↗</span>
+    </a>
+
+    <a
+      href={AUTHOR_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      role="menuitem"
+      class="mw-docs-gh-item"
+    >
+      <span class="mw-docs-gh-icon">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 20a8 8 0 0 1 16 0" />
+        </svg>
+      </span>
+      <span class="mw-docs-gh-text">
+        <span class="mw-docs-gh-label">{devLabel}</span>
+        <span class="mw-docs-gh-sub">@JiuShuIn</span>
+      </span>
+      <span aria-hidden="true" class="mw-docs-gh-arrow">↗</span>
+    </a>
+  </div>
+</div>
+
+<!-- Mobile sidebar direct links -->
+<div class="mw-docs-gh-mobile">
+  <a href={REPO_URL} target="_blank" rel="noopener noreferrer" class="mw-docs-gh-mobile-link">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+      <path d="M8 7h6" />
+    </svg>
+    <span>{repoMobileLabel}</span>
+    <span aria-hidden="true" class="mw-docs-gh-arrow">↗</span>
+  </a>
+  <a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer" class="mw-docs-gh-mobile-link">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20a8 8 0 0 1 16 0" />
+    </svg>
+    <span>{devMobileLabel}</span>
+    <span aria-hidden="true" class="mw-docs-gh-arrow">↗</span>
+  </a>
+</div>
+
+<script>
+  import '../../scripts/githubMenu';
+</script>

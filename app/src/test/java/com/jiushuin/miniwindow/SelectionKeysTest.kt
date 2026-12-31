@@ -5,6 +5,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SelectionKeysTest {
+    @Test fun repeatedLauncherEntriesShareOneSelectionPerProfile() {
+        val visible = listOf("mail" to 0, "mail" to 0, "mail" to 10, "mail" to 10, "mail.beta" to 0)
+        val selected = setOf(SelectionKeys.key("mail", 0))
+        assertEquals(setOf("mail#0"), selected)
+        assertEquals(listOf("mail" to 10, "mail.beta" to 0), SelectionKeys.missing(selected, visible, false))
+        assertEquals(listOf("mail.beta" to 0), SelectionKeys.missing(selected, visible, true))
+    }
+
     @Test fun notificationsNeverShowBothCopiesOfOneAppAsSelected() {
         val chosen = SelectionKeys.toggle(setOf("mail#0", "mail.beta#0"), "mail", 10, true, true)
         assertEquals(setOf("mail#10", "mail.beta#0"), chosen)

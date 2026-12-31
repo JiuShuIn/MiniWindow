@@ -1,0 +1,84 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import BrandMark from '../components/BrandMark.astro';
+---
+
+<BaseLayout
+  locale="zh-cn"
+  title="404 — MiniWindow"
+  description="Page not found"
+  noindex
+>
+  <main class="relative flex min-h-[100svh] flex-col items-center justify-center overflow-hidden px-5 py-16 text-center sm:px-8">
+    <div class="mw-404-glow" aria-hidden="true"></div>
+
+    <a
+      href="/"
+      data-404-brand
+      class="relative z-10 inline-flex items-center gap-2.5 rounded-full border border-[var(--border-hairline)] bg-[var(--nav-pill-bg)] px-4 py-2 text-[14px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)] transition-opacity hover:opacity-80"
+    >
+      <BrandMark idSuffix="404" class="h-5 w-5 shrink-0" />
+      <span>MiniWindow</span>
+    </a>
+
+    <div class="relative z-10 mt-8 flex flex-col items-center sm:mt-10">
+      <p class="mw-404-code tnum select-none" aria-hidden="true">404</p>
+
+      <div class="relative -mt-[clamp(2.4rem,6.5vw,4.75rem)] flex flex-col items-center">
+        <h1
+          data-404-title
+          class="text-balance text-[clamp(1.85rem,4.5vw,3rem)] leading-[1.12] font-semibold tracking-[-0.032em] text-[var(--ink-primary)]"
+        >
+          页面不存在
+        </h1>
+        <p
+          data-404-desc
+          class="mt-3 max-w-md text-pretty text-[15px] leading-[1.7] text-[var(--ink-secondary)] sm:text-[16px]"
+        >
+          你访问的页面可能已移动或不存在。
+        </p>
+
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href="/"
+            data-404-primary
+            class="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--accent)] px-6 text-[14.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] dark:text-[#062e6f] sm:h-12 sm:px-7"
+          >
+            <span data-404-primary-text>返回首页</span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a
+            href="/en/"
+            data-404-secondary
+            class="inline-flex h-11 items-center rounded-full border border-[var(--border-strong)] px-6 text-[14.5px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] sm:h-12 sm:px-7"
+          >
+            English
+          </a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script is:inline>
+    (() => {
+      if (!window.location.pathname.startsWith('/en')) return;
+      document.documentElement.lang = 'en';
+      document.title = '404 — MiniWindow';
+      const brand = document.querySelector('[data-404-brand]');
+      const title = document.querySelector('[data-404-title]');
+      const desc = document.querySelector('[data-404-desc]');
+      const primary = document.querySelector('[data-404-primary]');
+      const primaryText = document.querySelector('[data-404-primary-text]');
+      const secondary = document.querySelector('[data-404-secondary]');
+      if (brand) brand.setAttribute('href', '/en/');
+      if (title) title.textContent = 'Page not found';
+      if (desc) desc.textContent = 'The page you requested may have moved or no longer exists.';
+      if (primary) primary.setAttribute('href', '/en/');
+      if (primaryText) primaryText.textContent = 'Back to Home';
+      if (secondary) {
+        secondary.setAttribute('href', '/');
+        secondary.textContent = '简体中文';
+      }
+    })();
+  </script>
+</BaseLayout>

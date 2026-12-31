@@ -1,7 +1,6 @@
 package com.jiushuin.miniwindow.ui
 
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -15,14 +14,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jiushuin.miniwindow.MiniWindowApplication
+import com.jiushuin.miniwindow.core.WindowOptions
+import com.jiushuin.miniwindow.data.windowOptions
 import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.ipc.ModuleStatus
 import com.jiushuin.miniwindow.ipc.WindowClient
-import com.jiushuin.miniwindow.data.WindowPreferences
+import com.jiushuin.miniwindow.data.AppSelectionRepository
 import com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService
+import com.jiushuin.miniwindow.platform.AppLanguage
+import com.jiushuin.miniwindow.platform.AppLocale
 import com.jiushuin.miniwindow.platform.PermissionUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,31 +40,28 @@ class MiniWindowState(context: Context) {
     private val appContext = context.applicationContext
     private val sp: SharedPreferences =
         appContext.getSharedPreferences(PrefKeys.PREFS_NAME, Context.MODE_PRIVATE)
-    val repository = WindowPreferences(appContext)
+    val repository = AppSelectionRepository(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // Display & behavior settings
-    var windowDpi by mutableIntStateOf(sp.getInt(PrefKeys.WINDOW_DPI, DEFAULT_DPI))
-        private set
-    var customDpiEnabled by mutableStateOf(windowDpi > 100)
-        private set
-    private var lastCustomDpi = if (windowDpi > 100) windowDpi.coerceIn(160, 560) else 320
-    var portraitWidthPct by mutableIntStateOf(sp.getInt(PrefKeys.PORTRAIT_WIDTH_PCT, DEFAULT_PORTRAIT_PCT).coerceIn(40, 90))
-        private set
-    var landscapeWidthPct by mutableIntStateOf(sp.getInt(PrefKeys.LANDSCAPE_WIDTH_PCT, DEFAULT_LANDSCAPE_PCT).coerceIn(40, 95))
-        private set
-    var miniScalePct by mutableIntStateOf(sp.getInt(PrefKeys.MINI_SCALE_PCT, DEFAULT_MINI_PCT).coerceIn(14, 45))
-        private set
-    var dimmingAmount by mutableIntStateOf(sp.getInt(PrefKeys.BACKDROP_DIM_PCT, DEFAULT_DIMMING).coerceIn(0, 100))
-        private set
-    var lockRotation by mutableStateOf(sp.getBoolean(PrefKeys.LOCK_ROTATION, false))
-        private set
-    var maxWindowCount by mutableIntStateOf(
-        sp.getInt(PrefKeys.WINDOW_LIMIT, DEFAULT_MAX_WINDOWS).let { if (it <= 0) 0 else it.coerceIn(1, 12) }
-    )
-        private set
+    private var options by mutableStateOf(sp.windowOptions())
+    val windowDpi get() = options.dpi
+    val customDpiEnabled get() = windowDpi > 0
+    private var lastCustomDpi = windowDpi.takeIf { it > 0 } ?: 320
+    val portraitWidthPct get() = options.portrait
+    val landscapeWidthPct get() = options.landscape
+    val miniScalePct get() = options.miniature
+    val dimmingAmount get() = options.dim
+    val lockRotation get() = options.manualRotation
+    val focusedFps get() = options.focusedFps
+    val customFocusedFpsEnabled get() = focusedFps > 0
+    val unfocusedFps get() = options.unfocusedFps
+    val customUnfocusedFpsEnabled get() = unfocusedFps > 0
+    val miniFps get() = options.miniFps
+    val customMiniFpsEnabled get() = miniFps > 0
+    val maxWindowCount get() = options.limit.coerceAtMost(WindowOptions.EDITABLE_LIMIT_RANGE.last)
     var lastLimitedMaxWindowCount by mutableIntStateOf(
-        maxWindowCount.takeIf { it > 0 } ?: DEFAULT_MAX_WINDOWS
+        maxWindowCount.takeIf { it > 0 } ?: WindowOptions.DEFAULT.limit
     )
         private set
     var pendingForegroundSwitch by mutableStateOf(false)
@@ -82,6 +83,8 @@ class MiniWindowState(context: Context) {
     var hideFromRecent by mutableStateOf(sp.getBoolean(PrefKeys.EXCLUDE_FROM_RECENTS, false))
         private set
     var liveBlur by mutableStateOf(sp.getBoolean(PrefKeys.LIVE_BLUR, true))
+        private set
+    var appLanguage by mutableStateOf(AppLocale.current(appContext))
         private set
     var privacyAccepted by mutableStateOf(
         sp.getInt(PrefKeys.PRIVACY_ACCEPTED_REV, -1) >= PrefKeys.PRIVACY_NOTICE_REV
@@ -117,26 +120,9 @@ class MiniWindowState(context: Context) {
             foregroundRunning
         }
 
-    val allHealthy: Boolean
-        get() = xposedActive && serviceConnected && overlayGranted && keepAliveHealthy
-
     private val spListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key in PrefKeys.WINDOW_CONFIG_KEYS) applyOptions(sp.windowOptions())
         when (key) {
-            PrefKeys.WINDOW_DPI -> {
-                windowDpi = sp.getInt(PrefKeys.WINDOW_DPI, DEFAULT_DPI)
-                customDpiEnabled = windowDpi > 100
-                if (windowDpi > 100) lastCustomDpi = windowDpi.coerceIn(160, 560)
-            }
-            PrefKeys.PORTRAIT_WIDTH_PCT -> portraitWidthPct = sp.getInt(PrefKeys.PORTRAIT_WIDTH_PCT, DEFAULT_PORTRAIT_PCT).coerceIn(40, 90)
-            PrefKeys.LANDSCAPE_WIDTH_PCT -> landscapeWidthPct = sp.getInt(PrefKeys.LANDSCAPE_WIDTH_PCT, DEFAULT_LANDSCAPE_PCT).coerceIn(40, 95)
-            PrefKeys.MINI_SCALE_PCT -> miniScalePct = sp.getInt(PrefKeys.MINI_SCALE_PCT, DEFAULT_MINI_PCT).coerceIn(14, 45)
-            PrefKeys.BACKDROP_DIM_PCT -> dimmingAmount = sp.getInt(PrefKeys.BACKDROP_DIM_PCT, DEFAULT_DIMMING).coerceIn(0, 100)
-            PrefKeys.LOCK_ROTATION -> lockRotation = sp.getBoolean(PrefKeys.LOCK_ROTATION, false)
-            PrefKeys.WINDOW_LIMIT -> {
-                val raw = sp.getInt(PrefKeys.WINDOW_LIMIT, DEFAULT_MAX_WINDOWS)
-                maxWindowCount = if (raw <= 0) 0 else raw.coerceIn(1, 12)
-                if (maxWindowCount > 0) lastLimitedMaxWindowCount = maxWindowCount
-            }
             PrefKeys.SIDEBAR_ENABLED -> sidebarEnabled = sp.getBoolean(PrefKeys.SIDEBAR_ENABLED, false)
             PrefKeys.SIDEBAR_EDGE -> sidebarEdge = sp.getInt(PrefKeys.SIDEBAR_EDGE, -1)
             PrefKeys.SIDEBAR_OPACITY -> sidebarOpacity = sp.getInt(PrefKeys.SIDEBAR_OPACITY, DEFAULT_SIDEBAR_OPACITY).coerceIn(1, 10)
@@ -149,15 +135,19 @@ class MiniWindowState(context: Context) {
         }
     }
 
-    private val runningObserver: (Boolean) -> Unit = { connected ->
+    private val runningObserver = Observer<Boolean> { connected ->
         serviceConnected = connected
         runtimeBuild = WindowClient.runtimeBuild
     }
 
     fun start() {
         sp.registerOnSharedPreferenceChangeListener(spListener)
+        applyOptions(sp.windowOptions())
         MiniWindowApplication.instance.isRunning.observeForever(runningObserver)
         refreshStatus()
+        scope.launch {
+            SidebarForegroundService.running.collect { foregroundRunning = it }
+        }
         scope.launch {
             repository.quickCount.collectLatest { quickAppCount = it }
         }
@@ -179,16 +169,14 @@ class MiniWindowState(context: Context) {
         overlayGranted = PermissionUtils.checkOverlayPermission(appContext)
         accessibilityEnabled = PermissionUtils.isAccessibilitySettingsOn(appContext)
         notificationListenerGranted = PermissionUtils.checkNotificationListenerPermission(appContext)
-        foregroundRunning = SidebarForegroundService.isRunning
+        val currentLanguage = AppLocale.current(appContext)
+        if (currentLanguage != appLanguage) {
+            appLanguage = currentLanguage
+            MiniWindowApplication.instance.syncConfigToService()
+        }
         if (pendingForegroundSwitch && !accessibilityEnabled) {
-            pendingForegroundSwitch = false
             updateKeepAliveMode(SidebarForegroundService.MODE_ID)
-            runCatching {
-                appContext.startForegroundService(
-                    Intent(appContext, SidebarForegroundService::class.java)
-                )
-            }
-            foregroundRunning = true
+            SidebarForegroundService.ensureStarted(appContext)
         }
     }
 
@@ -208,79 +196,104 @@ class MiniWindowState(context: Context) {
         sp.edit { putInt(PrefKeys.PRIVACY_ACCEPTED_REV, PrefKeys.PRIVACY_NOTICE_REV) }
     }
 
-    fun updateWindowDpi(value: Int) {
-        val clamped = if (value > 100) value.coerceIn(160, 560) else 0
-        windowDpi = clamped
-        customDpiEnabled = clamped > 100
-        if (clamped > 100) lastCustomDpi = clamped
-        sp.edit { putInt(PrefKeys.WINDOW_DPI, clamped) }
+    private fun applyOptions(value: WindowOptions) {
+        options = value
+        if (customDpiEnabled) lastCustomDpi = windowDpi
+        if (maxWindowCount > 0) lastLimitedMaxWindowCount = maxWindowCount
     }
 
-    fun updateCustomDpiEnabled(enabled: Boolean) {
-        updateWindowDpi(if (enabled) lastCustomDpi.coerceIn(160, 560) else 0)
+    private fun updateOption(key: String, next: WindowOptions, read: (WindowOptions) -> Int) {
+        val normalized = next.normalized()
+        if (normalized == options) return
+        applyOptions(normalized)
+        sp.edit { putInt(key, read(normalized)) }
     }
 
-    fun updatePortraitWidthPct(value: Int) {
-        val clamped = value.coerceIn(40, 90)
-        portraitWidthPct = clamped
-        sp.edit { putInt(PrefKeys.PORTRAIT_WIDTH_PCT, clamped) }
-    }
+    fun updateWindowDpi(value: Int) =
+        updateOption(PrefKeys.WINDOW_DPI, options.copy(dpi = value), WindowOptions::dpi)
 
-    fun updateLandscapeWidthPct(value: Int) {
-        val clamped = value.coerceIn(40, 95)
-        landscapeWidthPct = clamped
-        sp.edit { putInt(PrefKeys.LANDSCAPE_WIDTH_PCT, clamped) }
-    }
+    fun updateCustomDpiEnabled(enabled: Boolean) =
+        updateWindowDpi(if (enabled) lastCustomDpi else 0)
 
-    fun updateMiniScalePct(value: Int) {
-        val clamped = value.coerceIn(14, 45)
-        miniScalePct = clamped
-        sp.edit { putInt(PrefKeys.MINI_SCALE_PCT, clamped) }
-    }
+    fun updatePortraitWidthPct(value: Int) =
+        updateOption(PrefKeys.PORTRAIT_WIDTH_PCT, options.copy(portrait = value), WindowOptions::portrait)
 
-    fun updateDimmingAmount(value: Int) {
-        val clamped = value.coerceIn(0, 100)
-        dimmingAmount = clamped
-        sp.edit { putInt(PrefKeys.BACKDROP_DIM_PCT, clamped) }
-    }
+    fun updateLandscapeWidthPct(value: Int) =
+        updateOption(PrefKeys.LANDSCAPE_WIDTH_PCT, options.copy(landscape = value), WindowOptions::landscape)
+
+    fun updateMiniScalePct(value: Int) =
+        updateOption(PrefKeys.MINI_SCALE_PCT, options.copy(miniature = value), WindowOptions::miniature)
+
+    fun updateDimmingAmount(value: Int) =
+        updateOption(PrefKeys.BACKDROP_DIM_PCT, options.copy(dim = value), WindowOptions::dim)
+
+    fun updateFocusedFps(value: Int) =
+        updateOption(PrefKeys.FOCUSED_WINDOW_FPS, options.copy(focusedFps = value), WindowOptions::focusedFps)
+
+    fun updateUnfocusedFps(value: Int) =
+        updateOption(PrefKeys.UNFOCUSED_WINDOW_FPS, options.copy(unfocusedFps = value), WindowOptions::unfocusedFps)
+
+    fun updateMiniFps(value: Int) =
+        updateOption(PrefKeys.MINI_WINDOW_FPS, options.copy(miniFps = value), WindowOptions::miniFps)
 
     fun updateLockRotation(value: Boolean) {
-        lockRotation = value
+        if (value == lockRotation) return
+        options = options.copy(manualRotation = value)
         sp.edit { putBoolean(PrefKeys.LOCK_ROTATION, value) }
     }
 
-    fun updateMaxWindowCount(value: Int) {
-        val clamped = if (value <= 0) 0 else value.coerceIn(1, 12)
-        maxWindowCount = clamped
-        if (clamped > 0) lastLimitedMaxWindowCount = clamped
-        sp.edit { putInt(PrefKeys.WINDOW_LIMIT, clamped) }
-    }
+    fun updateMaxWindowCount(value: Int) = updateOption(
+        PrefKeys.WINDOW_LIMIT,
+        options.copy(limit = value.coerceAtMost(WindowOptions.EDITABLE_LIMIT_RANGE.last)),
+        WindowOptions::limit,
+    )
 
-    fun setUnlimitedWindows(unlimited: Boolean) {
-        updateMaxWindowCount(if (unlimited) 0 else lastLimitedMaxWindowCount.coerceIn(1, 12))
-    }
+    fun setUnlimitedWindows(unlimited: Boolean) =
+        updateMaxWindowCount(if (unlimited) 0 else lastLimitedMaxWindowCount)
 
-    fun resetDisplayDefaults() {
-        windowDpi = DEFAULT_DPI
-        customDpiEnabled = false
-        portraitWidthPct = DEFAULT_PORTRAIT_PCT
-        landscapeWidthPct = DEFAULT_LANDSCAPE_PCT
-        miniScalePct = DEFAULT_MINI_PCT
-        dimmingAmount = DEFAULT_DIMMING
-        lockRotation = false
-        maxWindowCount = DEFAULT_MAX_WINDOWS
-        lastLimitedMaxWindowCount = DEFAULT_MAX_WINDOWS
+    fun resetWindowLayoutDefaults() {
+        val defaults = WindowOptions.DEFAULT
+        applyOptions(
+            options.copy(
+                portrait = defaults.portrait,
+                landscape = defaults.landscape,
+                miniature = defaults.miniature,
+                manualRotation = defaults.manualRotation,
+                limit = defaults.limit,
+            )
+        )
         sp.edit {
-            putInt(PrefKeys.WINDOW_DPI, DEFAULT_DPI)
-            putInt(PrefKeys.PORTRAIT_WIDTH_PCT, DEFAULT_PORTRAIT_PCT)
-            putInt(PrefKeys.LANDSCAPE_WIDTH_PCT, DEFAULT_LANDSCAPE_PCT)
-            putInt(PrefKeys.MINI_SCALE_PCT, DEFAULT_MINI_PCT)
-            putInt(PrefKeys.BACKDROP_DIM_PCT, DEFAULT_DIMMING)
-            putBoolean(PrefKeys.LOCK_ROTATION, false)
-            putInt(PrefKeys.WINDOW_LIMIT, DEFAULT_MAX_WINDOWS)
+            remove(PrefKeys.PORTRAIT_WIDTH_PCT)
+            remove(PrefKeys.LANDSCAPE_WIDTH_PCT)
+            remove(PrefKeys.MINI_SCALE_PCT)
+            remove(PrefKeys.LOCK_ROTATION)
+            remove(PrefKeys.WINDOW_LIMIT)
         }
-        MiniWindowApplication.instance.syncConfigToService()
         WindowClient.resetWindowPreferences()
+    }
+
+    fun resetFrameRateDefaults() {
+        applyOptions(options.copy(focusedFps = 0, unfocusedFps = 0, miniFps = 0))
+        sp.edit {
+            remove(PrefKeys.FOCUSED_WINDOW_FPS)
+            remove(PrefKeys.UNFOCUSED_WINDOW_FPS)
+            remove(PrefKeys.MINI_WINDOW_FPS)
+        }
+    }
+
+    fun applyFrameRateProfile(focused: Int, unfocused: Int, mini: Int) {
+        val normalized = options.copy(
+            focusedFps = focused,
+            unfocusedFps = unfocused,
+            miniFps = mini,
+        ).normalized()
+        if (normalized == options) return
+        applyOptions(normalized)
+        sp.edit {
+            putInt(PrefKeys.FOCUSED_WINDOW_FPS, normalized.focusedFps)
+            putInt(PrefKeys.UNFOCUSED_WINDOW_FPS, normalized.unfocusedFps)
+            putInt(PrefKeys.MINI_WINDOW_FPS, normalized.miniFps)
+        }
     }
 
     fun resetOverlayPositions() {
@@ -314,6 +327,7 @@ class MiniWindowState(context: Context) {
     }
 
     fun updateKeepAliveMode(mode: Int) {
+        pendingForegroundSwitch = false
         keepAliveMode = mode
         sp.edit { putInt(PrefKeys.KEEPALIVE_MODE, mode) }
     }
@@ -328,13 +342,14 @@ class MiniWindowState(context: Context) {
         sp.edit { putBoolean(PrefKeys.LIVE_BLUR, value) }
     }
 
+    fun updateAppLanguage(language: AppLanguage) {
+        if (language == appLanguage) return
+        appLanguage = language
+        AppLocale.apply(appContext, language)
+        MiniWindowApplication.instance.syncConfigToService()
+    }
+
     companion object {
-        const val DEFAULT_DPI = 0
-        const val DEFAULT_PORTRAIT_PCT = 75
-        const val DEFAULT_LANDSCAPE_PCT = 90
-        const val DEFAULT_MINI_PCT = 20
-        const val DEFAULT_DIMMING = 0
-        const val DEFAULT_MAX_WINDOWS = 4
         const val DEFAULT_SIDEBAR_OPACITY = 10
     }
 }

@@ -1,0 +1,18 @@
+---
+import BrandMark from '../BrandMark.astro';
+
+const locale = Astro.locals.starlightRoute?.locale;
+const isEn = locale === 'en';
+const homeHref = isEn ? '/en/' : '/';
+const docsHref = isEn ? '/en/docs/' : '/docs/';
+const badgeLabel = isEn ? 'Docs' : '文档';
+---
+
+<div class="mw-docs-brand">
+  <a href={homeHref} class="mw-docs-brand-home">
+    <BrandMark idSuffix="docs-nav" class="mw-docs-brand-logo" />
+    <span>MiniWindow</span>
+  </a>
+  <span class="mw-docs-brand-sep" aria-hidden="true"></span>
+  <a href={docsHref} class="mw-docs-brand-pill">{badgeLabel}</a>
+</div>

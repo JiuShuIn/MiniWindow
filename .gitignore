@@ -60,7 +60,8 @@ private/
 
 # Local component examples and guides
 /blur-compose/examples/
-/docx/blur-compose/
+/blur-compose/README.md
+/blur-compose/DESIGN.md
 /docx/media/README.md
 
 # Local agent / assistant files

@@ -1,0 +1,359 @@
+---
+import BrandMark from './BrandMark.astro';
+import { AUTHOR_URL, REPO_URL } from '../data/project';
+import type { SiteCopy } from '../i18n/types';
+
+interface Props {
+  copy: SiteCopy;
+  homeHref: string;
+  langHref?: string;
+  activeNav?: 'overview' | 'download';
+}
+
+const { copy, homeHref, langHref, activeNav = 'overview' } = Astro.props;
+const resolvedLangHref = langHref ?? copy.nav.langHref;
+const navLinks = [
+  { label: copy.nav.overview, href: homeHref, active: activeNav === 'overview' },
+  { label: copy.nav.download, href: copy.nav.downloadHref, active: activeNav === 'download' },
+  { label: copy.nav.docs, href: copy.nav.docsHref, active: false },
+];
+---
+
+<header data-site-header data-scrolled="false" class="mw-header">
+  <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
+    <!-- Brand -->
+    <a
+      href={homeHref}
+      class="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)] transition-opacity hover:opacity-80 shrink-0"
+    >
+      <BrandMark idSuffix="header" class="h-7 w-7 shrink-0" />
+      <span>MiniWindow</span>
+    </a>
+
+    <!-- Desktop / Tablet Modern Centered Pill Navigation -->
+    <nav
+      class="mw-nav-pill hidden items-center gap-0.5 rounded-full p-1 md:flex"
+      aria-label="Primary"
+    >
+      {
+        navLinks.map((item) => (
+          <a
+            href={item.href}
+            aria-current={item.active ? 'page' : undefined}
+            class={`mw-nav-pill-link inline-flex h-8 items-center rounded-full px-4 text-[13px] ${
+              item.active
+                ? 'font-semibold text-[var(--ink-primary)]'
+                : 'font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            {item.label}
+          </a>
+        ))
+      }
+    </nav>
+
+    <!-- Desktop / Tablet Utilities (hidden on mobile; placed inside slide-over sidebar instead) -->
+    <div class="hidden items-center gap-1.5 md:flex shrink-0">
+      <a
+        href={resolvedLangHref}
+        class="inline-flex h-8 items-center rounded-full px-2.5 text-[12.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--nav-pill-bg)] hover:text-[var(--ink-primary)]"
+      >
+        {copy.nav.langLabel}
+      </a>
+
+      <div class="mw-github-menu relative" data-dropdown-menu data-open="false">
+        <button
+          type="button"
+          data-dropdown-trigger
+          aria-label={copy.nav.themeToggle}
+          aria-haspopup="menu"
+          aria-expanded="false"
+          class="mw-github-trigger inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:bg-[var(--nav-pill-bg)] hover:text-[var(--ink-primary)] cursor-pointer"
+        >
+          <!-- Auto (System) icon -->
+          <svg class="mw-theme-icon-auto h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M8 21h8M12 17v4" />
+          </svg>
+          <!-- Light icon -->
+          <svg class="mw-theme-icon-light h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <!-- Dark icon -->
+          <svg class="mw-theme-icon-dark h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+
+        <div
+          data-dropdown-popover
+          role="menu"
+          aria-hidden="true"
+          aria-label={copy.nav.themeToggle}
+          class="mw-github-popover min-w-[164px]"
+        >
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked="true"
+            data-theme-choice="auto"
+            data-active="true"
+            class="mw-github-item mw-theme-choice w-full cursor-pointer text-left"
+          >
+            <svg class="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M8 21h8M12 17v4" />
+            </svg>
+            <span class="flex-1 text-[13.5px] font-medium text-[var(--ink-primary)]">{copy.nav.autoLabel}</span>
+            <svg class="mw-theme-check h-3.5 w-3.5 shrink-0 text-[var(--accent)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked="false"
+            data-theme-choice="light"
+            data-active="false"
+            class="mw-github-item mw-theme-choice w-full cursor-pointer text-left"
+          >
+            <svg class="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <span class="flex-1 text-[13.5px] font-medium text-[var(--ink-primary)]">{copy.nav.lightLabel}</span>
+            <svg class="mw-theme-check h-3.5 w-3.5 shrink-0 text-[var(--accent)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked="false"
+            data-theme-choice="dark"
+            data-active="false"
+            class="mw-github-item mw-theme-choice w-full cursor-pointer text-left"
+          >
+            <svg class="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <span class="flex-1 text-[13.5px] font-medium text-[var(--ink-primary)]">{copy.nav.darkLabel}</span>
+            <svg class="mw-theme-check h-3.5 w-3.5 shrink-0 text-[var(--accent)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-github-menu relative" data-github-menu data-open="false">
+        <button
+          type="button"
+          data-github-trigger
+          aria-label={copy.nav.github}
+          aria-haspopup="menu"
+          aria-expanded="false"
+          class="mw-github-trigger inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:bg-[var(--nav-pill-bg)] hover:text-[var(--ink-primary)] cursor-pointer"
+        >
+          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61a3.18 3.18 0 0 0-1.33-1.76c-1.09-.74.08-.73.08-.73a2.52 2.52 0 0 1 1.84 1.24 2.56 2.56 0 0 0 3.5 1 2.56 2.56 0 0 1 .76-1.6c-2.66-.3-5.47-1.33-5.47-5.93a4.64 4.64 0 0 1 1.24-3.22 4.3 4.3 0 0 1 .12-3.17s1-.32 3.3 1.23a11.38 11.38 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23a4.3 4.3 0 0 1 .12 3.17 4.64 4.64 0 0 1 1.23 3.22c0 4.61-2.81 5.63-5.48 5.92a2.86 2.86 0 0 1 .82 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z" />
+          </svg>
+        </button>
+
+        <div
+          data-github-popover
+          role="menu"
+          aria-hidden="true"
+          aria-label={copy.nav.github}
+          class="mw-github-popover"
+        >
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            role="menuitem"
+            class="mw-github-item"
+          >
+            <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--nav-pill-bg)] text-[var(--ink-primary)]">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                <path d="M8 7h6" />
+              </svg>
+            </span>
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="text-[13.5px] leading-tight font-medium text-[var(--ink-primary)]">{copy.nav.githubRepo}</span>
+              <span class="mt-0.5 text-[11.5px] leading-tight text-[var(--ink-muted)]">MiniWindow</span>
+            </span>
+            <span aria-hidden="true" class="text-[12px] text-[var(--ink-muted)]">↗</span>
+          </a>
+
+          <a
+            href={AUTHOR_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            role="menuitem"
+            class="mw-github-item"
+          >
+            <span class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--nav-pill-bg)] text-[var(--ink-primary)]">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 20a8 8 0 0 1 16 0" />
+              </svg>
+            </span>
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="text-[13.5px] leading-tight font-medium text-[var(--ink-primary)]">{copy.nav.githubDeveloper}</span>
+              <span class="mt-0.5 text-[11.5px] leading-tight text-[var(--ink-muted)]">@JiuShuIn</span>
+            </span>
+            <span aria-hidden="true" class="text-[12px] text-[var(--ink-muted)]">↗</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile ONLY: single clean sidebar button (all nav & utility items live inside the drawer) -->
+    <button
+      type="button"
+      data-menu-toggle
+      aria-label={copy.nav.openMenu}
+      aria-expanded="false"
+      aria-controls="mobile-sidebar"
+      class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--nav-pill-bg)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] md:hidden cursor-pointer"
+    >
+      <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 8h16M4 16h16" />
+      </svg>
+    </button>
+  </div>
+</header>
+
+<!-- Mobile Slide-Over Sidebar Drawer -->
+<div
+  id="mobile-sidebar"
+  data-open="false"
+  aria-hidden="true"
+  class="mw-sidebar-root md:hidden"
+  role="dialog"
+  aria-modal="true"
+  aria-label={copy.nav.openMenu}
+>
+  <div class="mw-sidebar-backdrop" data-menu-close></div>
+
+  <aside class="mw-sidebar-panel">
+    <div class="flex h-16 items-center justify-between px-5 mw-hairline-b shrink-0">
+      <a href={homeHref} class="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]">
+        <BrandMark idSuffix="sidebar" class="h-6 w-6 shrink-0" />
+        <span>MiniWindow</span>
+      </a>
+      <button
+        type="button"
+        data-menu-close
+        aria-label={copy.nav.closeMenu}
+        class="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] cursor-pointer"
+      >
+        <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="flex flex-1 flex-col overflow-y-auto px-4 py-5">
+      <nav class="flex flex-col gap-1" aria-label="Mobile Primary">
+        {
+          navLinks.map((item) => (
+            <a
+              href={item.href}
+              aria-current={item.active ? 'page' : undefined}
+              class={`flex items-center justify-between rounded-2xl px-4 py-3 text-[16px] transition-colors ${
+                item.active
+                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                  : 'font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <span>{item.label}</span>
+              {item.active && <span class="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true"></span>}
+            </a>
+          ))
+        }
+      </nav>
+
+      <div class="mt-6 pt-5 mw-hairline-t flex flex-col gap-1">
+        <a
+          href={resolvedLangHref}
+          class="flex items-center justify-between rounded-2xl px-4 py-3 text-[14.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+        >
+          <span>{copy.nav.languageTitle}</span>
+          <span class="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[12.5px] text-[var(--ink-primary)]">
+            {copy.nav.langFullLabel}
+          </span>
+        </a>
+
+        <div class="flex flex-col gap-2.5 px-4 py-3">
+          <span class="text-[14.5px] font-medium text-[var(--ink-secondary)]">{copy.nav.themeTitle}</span>
+          <div class="mw-nav-pill grid grid-cols-3 gap-0.5 rounded-full p-1" role="group" aria-label={copy.nav.themeToggle}>
+            <button
+              type="button"
+              data-theme-choice="auto"
+              data-active="true"
+              aria-pressed="true"
+              class="mw-theme-seg mw-theme-choice inline-flex h-8 items-center justify-center rounded-full text-[12.5px] font-medium cursor-pointer"
+            >
+              {copy.nav.autoShortLabel}
+            </button>
+            <button
+              type="button"
+              data-theme-choice="light"
+              data-active="false"
+              aria-pressed="false"
+              class="mw-theme-seg mw-theme-choice inline-flex h-8 items-center justify-center rounded-full text-[12.5px] font-medium cursor-pointer"
+            >
+              {copy.nav.lightLabel}
+            </button>
+            <button
+              type="button"
+              data-theme-choice="dark"
+              data-active="false"
+              aria-pressed="false"
+              class="mw-theme-seg mw-theme-choice inline-flex h-8 items-center justify-center rounded-full text-[12.5px] font-medium cursor-pointer"
+            >
+              {copy.nav.darkLabel}
+            </button>
+          </div>
+        </div>
+
+        <a
+          href={REPO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="flex items-center justify-between rounded-2xl px-4 py-3 text-[14.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+        >
+          <span class="inline-flex items-center gap-2.5">
+            <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <path d="M8 7h6" />
+            </svg>
+            <span>{copy.nav.githubRepoMobile}</span>
+          </span>
+          <span aria-hidden="true" class="text-[13px] opacity-60">↗</span>
+        </a>
+
+        <a
+          href={AUTHOR_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="flex items-center justify-between rounded-2xl px-4 py-3 text-[14.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+        >
+          <span class="inline-flex items-center gap-2.5">
+            <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20a8 8 0 0 1 16 0" />
+            </svg>
+            <span>{copy.nav.githubDeveloperMobile}</span>
+          </span>
+          <span aria-hidden="true" class="text-[13px] opacity-60">↗</span>
+        </a>
+      </div>
+    </div>
+  </aside>
+</div>

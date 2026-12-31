@@ -104,9 +104,11 @@ val hasReleaseSigning = releaseStorePath != null &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
 
-// Bump minor/patch and build code on updates; keep major version unchanged unless explicitly requested.
-val miniWindowVersion = "1.0.0"
-val miniWindowBuild = 37
+// miniWindowBuild increments for every app APK. miniWindowKernelBuild only increments
+// when system-injected code (host, window-core, or IPC) changes.
+val miniWindowVersion = "1.1.0"
+val miniWindowBuild = 90
+val miniWindowKernelBuild = 86
 
 extensions.configure<BasePluginExtension> {
     archivesName.set("MiniWindow")
@@ -122,6 +124,7 @@ extensions.configure<ApplicationExtension> {
         targetSdk = 36
         versionCode = miniWindowBuild
         versionName = miniWindowVersion
+        buildConfigField("int", "KERNEL_VERSION_CODE", miniWindowKernelBuild.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -228,7 +231,7 @@ tasks.register<Zip>("sourceZip") {
     }
     from(rootProject.layout.projectDirectory) {
         isCaseSensitive = false
-        include("README.md", "LICENSE", "NOTICE", "docx/**", "licenses/*.txt")
+        include("README.md", "README_EN.md", "LICENSE", "NOTICE", "docx/**", "licenses/*.txt")
         include("gradle.properties", "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.*",
             "build.gradle.kts", "settings.gradle.kts", "gradlew", "gradlew.bat", "local.properties.example")
         for (module in listOf("window-core", "app", "platform-contracts", "blur-compose")) {
@@ -237,7 +240,7 @@ tasks.register<Zip>("sourceZip") {
         include("app/proguard-rules.pro")
 
         // Zip reads the working tree directly, including files ignored by Git.
-        exclude("blur-compose/examples/**", "docx/blur-compose/**", "docx/media/README.md")
+        exclude("blur-compose/examples/**", "blur-compose/README.md", "blur-compose/DESIGN.md", "docx/media/README.md")
         exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**", "**/.idea/**", "**/.vscode/**",
             "**/.codex/**", "**/.cursor/**", "**/.trae/**", "**/.windsurf/**", "**/openspec/**",
             "**/_work/**", "**/private/**", "**/captures/**", "**/.externalNativeBuild/**", "**/.cxx/**")

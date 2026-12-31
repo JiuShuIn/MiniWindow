@@ -36,29 +36,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import blur.compose.BlurRoot
 import blur.compose.ExpressiveModalRequest
 import blur.compose.ExpressiveMotion
 import blur.compose.LocalOverlayController
 import blur.compose.PredictiveBackPageContainer
-import com.jiushuin.miniwindow.ui.MainActivity
-import com.jiushuin.miniwindow.ui.screen.AboutAppearanceScreen
+import com.jiushuin.miniwindow.R
+import com.jiushuin.miniwindow.ui.screen.AboutScreen
+import com.jiushuin.miniwindow.ui.screen.AppearanceScreen
 import com.jiushuin.miniwindow.ui.screen.ChooseAppsScreen
-import com.jiushuin.miniwindow.ui.screen.DisplaySettingsScreen
+import com.jiushuin.miniwindow.ui.screen.FrameRateSettingsScreen
 import com.jiushuin.miniwindow.ui.screen.GestureGuideScreen
 import com.jiushuin.miniwindow.ui.screen.HomeScreen
 import com.jiushuin.miniwindow.ui.screen.PermissionsServiceScreen
-import com.jiushuin.miniwindow.ui.screen.SidebarNotifyScreen
+import com.jiushuin.miniwindow.ui.screen.SidebarNotificationScreen
 import com.jiushuin.miniwindow.ui.screen.SortAppsScreen
+import com.jiushuin.miniwindow.ui.screen.WindowLayoutScreen
 import kotlinx.coroutines.delay
 
 sealed interface MiniWindowRoute {
-    data object DisplaySettings : MiniWindowRoute
+    data object WindowLayout : MiniWindowRoute
+    data object FrameRateSettings : MiniWindowRoute
     data object SidebarNotify : MiniWindowRoute
-    data object PermissionsService : MiniWindowRoute
+    data object Appearance : MiniWindowRoute
     data object GestureGuide : MiniWindowRoute
-    data object AboutAppearance : MiniWindowRoute
+    data object PermissionsService : MiniWindowRoute
+    data object About : MiniWindowRoute
     data class ChooseApps(val type: Int) : MiniWindowRoute
     data object SortApps : MiniWindowRoute
 }
@@ -70,6 +76,7 @@ fun MiniWindowApp(
     onHideFromRecentChanged: (Boolean) -> Unit = {},
     onExitApp: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val state = rememberMiniWindowState()
     BlurRoot(liveBlur = state.liveBlur) {
         val overlay = LocalOverlayController.current
@@ -107,17 +114,18 @@ fun MiniWindowApp(
             }
         }
 
+        val privacyTitle = stringResource(R.string.privacy_title)
         LaunchedEffect(state.privacyAccepted) {
             if (!state.privacyAccepted && overlay.activeRequest == null) {
                 overlay.open(
                     ExpressiveModalRequest(
                         anchorId = null,
-                        title = "隐私声明",
+                        title = privacyTitle,
                         dismissOnScrim = false
                     ) { dismiss ->
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text(
-                                text = "MiniWindow 在本机保存窗口设置和你选择的应用列表。\n\n无障碍服务用于维持侧边栏和快捷入口。开启通知小窗后，MiniWindow 在本机处理所选应用的通知，以添加小窗入口。",
+                                text = stringResource(R.string.privacy_body),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -133,7 +141,7 @@ fun MiniWindowApp(
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                                 ) {
-                                    Text("退出", maxLines = 1, softWrap = false)
+                                    Text(stringResource(R.string.common_exit), maxLines = 1, softWrap = false)
                                 }
                                 Button(
                                     onClick = {
@@ -143,7 +151,7 @@ fun MiniWindowApp(
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
                                 ) {
-                                    Text("同意", maxLines = 1, softWrap = false)
+                                    Text(stringResource(R.string.common_agree), maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -160,7 +168,7 @@ fun MiniWindowApp(
                 onNavigate = { route -> routeStack.add(route) },
                 onRefresh = {
                     state.recheckService()
-                    showToast("已刷新状态")
+                    showToast(context.getString(R.string.common_status_refreshed))
                 }
             )
 
@@ -187,16 +195,28 @@ fun MiniWindowApp(
                         }
                     ) { requestExit ->
                         when (route) {
-                            MiniWindowRoute.DisplaySettings -> DisplaySettingsScreen(
+                            MiniWindowRoute.WindowLayout -> WindowLayoutScreen(
                                 state = state,
                                 onBack = requestExit,
                                 onFeedback = ::showToast
                             )
-                            MiniWindowRoute.SidebarNotify -> SidebarNotifyScreen(
+                            MiniWindowRoute.FrameRateSettings -> FrameRateSettingsScreen(
+                                state = state,
+                                onBack = requestExit,
+                                onFeedback = ::showToast
+                            )
+                            MiniWindowRoute.SidebarNotify -> SidebarNotificationScreen(
                                 state = state,
                                 onBack = requestExit,
                                 onNavigate = { routeStack.add(it) },
                                 onFeedback = ::showToast
+                            )
+                            MiniWindowRoute.Appearance -> AppearanceScreen(
+                                state = state,
+                                onBack = requestExit
+                            )
+                            MiniWindowRoute.GestureGuide -> GestureGuideScreen(
+                                onBack = requestExit
                             )
                             MiniWindowRoute.PermissionsService -> PermissionsServiceScreen(
                                 state = state,
@@ -204,10 +224,7 @@ fun MiniWindowApp(
                                 onHideFromRecentChanged = onHideFromRecentChanged,
                                 onFeedback = ::showToast
                             )
-                            MiniWindowRoute.GestureGuide -> GestureGuideScreen(
-                                onBack = requestExit
-                            )
-                            MiniWindowRoute.AboutAppearance -> AboutAppearanceScreen(
+                            MiniWindowRoute.About -> AboutScreen(
                                 state = state,
                                 onBack = requestExit
                             )
@@ -228,7 +245,6 @@ fun MiniWindowApp(
 
             // Root-level transient pill toast avoiding navigation bar
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val hasBottomBar = routeStack.lastOrNull() == MiniWindowRoute.DisplaySettings
             AnimatedVisibility(
                 visible = toastMessage != null,
                 enter = fadeIn(ExpressiveMotion.EffectsFast) + scaleIn(
@@ -241,7 +257,7 @@ fun MiniWindowApp(
                 ),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBottom + if (hasBottomBar) 96.dp else 28.dp)
+                    .padding(bottom = navBottom + 28.dp)
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.inverseSurface,

@@ -1,0 +1,5 @@
+<resources>
+    <string name="blur_advanced_options">高级选项</string>
+    <string name="blur_cancel">取消</string>
+    <string name="blur_navigate_back">返回</string>
+</resources>

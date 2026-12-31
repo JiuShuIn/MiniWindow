@@ -7,6 +7,7 @@
 
 package blur.compose.internal.rendering
 
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.EaseIn
 import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.Immutable
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.modifier.ModifierLocalModifierNode
 import androidx.compose.ui.modifier.modifierLocalOf
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -50,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntSize
 import androidx.compose.ui.unit.takeOrElse
 import androidx.compose.ui.unit.toSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 
 internal val ModifierLocalCurrentGlassZIndex = modifierLocalOf<Float?> { null }
 
@@ -76,6 +81,8 @@ internal class GlassEffectNode(
   override val shouldAutoInvalidate: Boolean = false
 
   private var renderEffect: RenderEffect? = null
+  private var effectLayer: GraphicsLayer? = null
+  private var lastCoordinates: LayoutCoordinates? = null
   private var dirtyTracker = Bitmask()
 
   override var blurEnabled: Boolean = GlassDefaults.blurEnabled()
@@ -233,6 +240,14 @@ internal class GlassEffectNode(
       }
     }
 
+  override var redrawKey: Long = 0L
+    set(value) {
+      if (value != field) {
+        field = value
+        dirtyTracker += DirtyFields.RedrawKey
+      }
+    }
+
   private fun onStyleChanged(old: GlassStyle?, new: GlassStyle?) {
     if (old?.tints != new?.tints) dirtyTracker += DirtyFields.Tints
     if (old?.fallbackTint != new?.fallbackTint) dirtyTracker += DirtyFields.Tints
@@ -247,6 +262,56 @@ internal class GlassEffectNode(
 
   override fun onAttach() {
     update()
+    clearEffectLayerOnStop()
+  }
+
+  override fun onDetach() {
+    lastCoordinates = null
+    releaseEffectLayer()
+  }
+
+  override fun onReset() {
+    lastCoordinates = null
+    releaseEffectLayer()
+  }
+
+  private fun releaseEffectLayer() {
+    effectLayer?.let { layer ->
+      currentValueOf(LocalGraphicsContext).releaseGraphicsLayer(layer)
+    }
+    effectLayer = null
+  }
+
+  private fun clearEffectLayerOnStop() {
+    val lifecycleOwner = currentValueOf(LocalLifecycleOwner)
+    coroutineScope.launch {
+      lifecycleOwner.lifecycle.currentStateFlow.collect { state ->
+        if (state <= Lifecycle.State.CREATED) {
+          releaseEffectLayer()
+        }
+      }
+    }
+  }
+
+  private fun relativeOffsetOf(area: GlassArea): Offset? {
+    val selfCoords = lastCoordinates?.takeIf { it.isAttached }
+    val areaCoords = area.coordinates?.takeIf { it.isAttached }
+    if (selfCoords != null && areaCoords != null) {
+      if (selfCoords.findRootCoordinates() === areaCoords.findRootCoordinates()) {
+        return selfCoords.localPositionOf(areaCoords, Offset.Zero)
+      }
+      val selfPos = selfCoords.positionForGlass()
+      val areaPos = areaCoords.positionForGlass()
+      if (selfPos.isSpecified && areaPos.isSpecified) {
+        return areaPos - selfPos
+      }
+    }
+    val areaPos = Snapshot.withoutReadObservation { area.positionOnScreen }
+    return if (positionOnScreen.isSpecified && areaPos.isSpecified) {
+      areaPos - positionOnScreen
+    } else {
+      null
+    }
   }
 
   override fun onObservedReadsChanged() = observeReads(::updateEffect)
@@ -266,6 +331,7 @@ internal class GlassEffectNode(
   }
 
   private fun onPositioned(coordinates: LayoutCoordinates, source: String) {
+    lastCoordinates = coordinates
     positionOnScreen = coordinates.positionForGlass()
     size = coordinates.size.toSize()
     log(TAG) { "$source: positionOnScreen=$positionOnScreen, size=$size" }
@@ -320,17 +386,20 @@ internal class GlassEffectNode(
       .toMutableList()
       .apply { sortBy(GlassArea::zIndex) }
 
-    areaOffsets = areas.associateWith { area -> positionOnScreen - area.positionOnScreen }
+    areaOffsets = areas.associateWith { area -> relativeOffsetOf(area) ?: Offset.Zero }
 
     invalidateIfNeeded()
   }
 
   @OptIn(ExperimentalGlassApi::class)
+  @RequiresApi(31)
   private fun DrawScope.drawEffectWithGraphicsLayer() {
     // Now we need to draw `contentNode` into each of an 'effect' graphic layers.
     // The RenderEffect applied will provide the blurring effect.
     val graphicsContext = currentValueOf(LocalGraphicsContext)
-    val layer = graphicsContext.createGraphicsLayer()
+    val layer = effectLayer
+      ?.takeUnless { it.isReleased }
+      ?: graphicsContext.createGraphicsLayer().also { effectLayer = it }
 
     // The layer size is usually than the bounds. This is so that we include enough
     // content around the edges to keep the blurring uniform. Without the extra border,
@@ -341,41 +410,40 @@ internal class GlassEffectNode(
     val bg = resolveBackgroundColor()
     require(bg.isSpecified) { "backgroundColor not specified. Please provide a color." }
 
-    val bounds = Rect(positionOnScreen, size)
+    val selfBounds = Rect(Offset.Zero, size)
 
     layer.record(scaledSize.roundToIntSize()) {
       drawRect(bg)
 
       clipRect {
         scale(scale = scaleFactor, pivot = Offset.Zero) {
-          translate(offset = -positionOnScreen) {
-            for (area in areas) {
-              require(!area.contentDrawing) {
-                "Modifier.glass nodes can not draw Modifier.glassChild nodes. " +
-                  "This should not happen if you are providing correct values for zIndex on Modifier.glass. " +
-                  "Alternatively you can use can `canDrawArea` to to filter out parent areas."
-              }
+          for (area in areas) {
+            require(!area.contentDrawing) {
+              "Modifier.glass nodes can not draw Modifier.glassChild nodes. " +
+                "This should not happen if you are providing correct values for zIndex on Modifier.glass. " +
+                "Alternatively you can use can `canDrawArea` to to filter out parent areas."
+            }
 
-              val areaBounds = Snapshot.withoutReadObservation { area.bounds }
-              if (areaBounds == null || !bounds.overlaps(areaBounds)) {
-                log(TAG) { "Area does not overlap us. Skipping... $area" }
-                continue
-              }
+            val relOffset = relativeOffsetOf(area)
+            val areaSize = area.coordinates?.takeIf { it.isAttached }?.size?.toSize()
+              ?: Snapshot.withoutReadObservation { area.size }
+            if (relOffset == null || areaSize.isUnspecified || !selfBounds.overlaps(Rect(relOffset, areaSize))) {
+              log(TAG) { "Area does not overlap us. Skipping... $area" }
+              continue
+            }
 
-              val position = Snapshot.withoutReadObservation { area.positionOnScreen.orZero }
-              translate(position) {
-                // Draw the content into our effect layer. We do want to observe this via snapshot
-                // state
-                val areaLayer = area.contentLayer
-                  ?.takeUnless { it.isReleased }
-                  ?.takeUnless { it.size.width <= 0 || it.size.height <= 0 }
+            translate(relOffset) {
+              // Draw the content into our effect layer. We do want to observe this via snapshot
+              // state
+              val areaLayer = area.contentLayer
+                ?.takeUnless { it.isReleased }
+                ?.takeUnless { it.size.width <= 0 || it.size.height <= 0 }
 
-                if (areaLayer != null) {
-                  log(TAG) { "Drawing GlassArea GraphicsLayer: $areaLayer" }
-                  drawLayer(areaLayer)
-                } else {
-                  log(TAG) { "GlassArea GraphicsLayer is not valid" }
-                }
+              if (areaLayer != null) {
+                log(TAG) { "Drawing GlassArea GraphicsLayer: $areaLayer" }
+                drawLayer(areaLayer)
+              } else {
+                log(TAG) { "GlassArea GraphicsLayer is not valid" }
               }
             }
           }
@@ -405,8 +473,6 @@ internal class GlassEffectNode(
         }
       }
     }
-
-    graphicsContext.releaseGraphicsLayer(layer)
   }
 
   private fun DrawScope.drawEffectWithScrim() {
@@ -739,6 +805,7 @@ internal object DirtyFields {
   const val Alpha = FallbackTint shl 1
   const val Progressive = Alpha shl 1
   const val Areas = Progressive shl 1
+  const val RedrawKey = Areas shl 1
 
   const val RenderEffectAffectingFlags =
     BlurEnabled or
@@ -760,7 +827,8 @@ internal object DirtyFields {
       BackgroundColor or
       Progressive or // TODO: only on Android SDK 32-33
       Areas or
-      Alpha
+      Alpha or
+      RedrawKey
 
   fun stringify(dirtyTracker: Bitmask): String {
     val params = buildList {
@@ -778,6 +846,7 @@ internal object DirtyFields {
       if (Alpha in dirtyTracker) add("Alpha")
       if (Progressive in dirtyTracker) add("Progressive")
       if (Areas in dirtyTracker) add("Areas")
+      if (RedrawKey in dirtyTracker) add("RedrawKey")
     }
     return params.joinToString(separator = ", ", prefix = "[", postfix = "]")
   }

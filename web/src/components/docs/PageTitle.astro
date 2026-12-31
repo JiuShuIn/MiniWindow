@@ -1,0 +1,60 @@
+---
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+
+const route = Astro.locals.starlightRoute;
+const isEn = route?.locale === 'en';
+const homeHref = isEn ? '/en/' : '/';
+const docsHref = isEn ? '/en/docs/' : '/docs/';
+const homeLabel = isEn ? 'Home' : '官网';
+const docsLabel = isEn ? 'Docs' : '文档';
+const currentTitle = route?.entry?.data?.title ?? '';
+
+type SidebarEntry = {
+  type: 'link' | 'group';
+  label: string;
+  isCurrent?: boolean;
+  entries?: SidebarEntry[];
+};
+
+function findGroupLabel(entries: SidebarEntry[] | undefined): string | null {
+  if (!entries) return null;
+  for (const entry of entries) {
+    if (entry.type === 'group' && entry.entries) {
+      if (entry.entries.some((child) => child.type === 'link' && child.isCurrent)) {
+        return entry.label;
+      }
+      const nested = findGroupLabel(entry.entries);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+const groupLabel = findGroupLabel(route?.sidebar as SidebarEntry[] | undefined);
+const normalizedPath = Astro.url.pathname.replace(/\/+$/, '');
+const isDocsIndex = normalizedPath === '/docs' || normalizedPath === '/en/docs';
+---
+
+<nav aria-label={isEn ? 'Breadcrumb' : '面包屑导航'} class="mw-breadcrumb">
+  <a href={homeHref}>{homeLabel}</a>
+  <span class="mw-breadcrumb-sep" aria-hidden="true">/</span>
+  {
+    isDocsIndex ? (
+      <span class="mw-breadcrumb-current" aria-current="page">{docsLabel}</span>
+    ) : (
+      <>
+        <a href={docsHref}>{docsLabel}</a>
+        {groupLabel && (
+          <>
+            <span class="mw-breadcrumb-sep" aria-hidden="true">/</span>
+            <span>{groupLabel}</span>
+          </>
+        )}
+        <span class="mw-breadcrumb-sep" aria-hidden="true">/</span>
+        <span class="mw-breadcrumb-current" aria-current="page">{currentTitle}</span>
+      </>
+    )
+  }
+</nav>
+
+<Default />

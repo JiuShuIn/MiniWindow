@@ -1,6 +1,6 @@
 package com.jiushuin.miniwindow.core
 
-import com.jiushuin.miniwindow.core.EdgePlacement.Slot
+import com.jiushuin.miniwindow.core.MiniWindowPlacement.Slot
 import kotlin.math.abs
 import kotlin.random.Random
 import org.junit.Assert.*
@@ -35,9 +35,9 @@ class MotionTest {
 
     @Test fun switchEdgesOnlyWhenNeeded() {
         val wanted = Slot(true,40,21)
-        assertEquals(wanted.copy(center = 66), EdgePlacement.choose(wanted,100,20,4,listOf(Slot(true,40,22))))
-        assertEquals(wanted.copy(left = false), EdgePlacement.choose(wanted,0,50,4,listOf(Slot(true,25,90))))
-        assertEquals(wanted.copy(center = 100), EdgePlacement.choose(wanted,100,100,4,emptyList()))
+        assertEquals(wanted.copy(center = 66), MiniWindowPlacement.choose(wanted,100,20,4,listOf(Slot(true,40,22))))
+        assertEquals(wanted.copy(left = false), MiniWindowPlacement.choose(wanted,0,50,4,listOf(Slot(true,25,90))))
+        assertEquals(wanted.copy(center = 100), MiniWindowPlacement.choose(wanted,100,100,4,emptyList()))
     }
 
     @Test fun placementMatchesExhaustiveNearestAvailablePixel() {
@@ -45,7 +45,7 @@ class MotionTest {
         repeat(2000) {
             val wanted = Slot(r.nextBoolean(),r.nextInt(-100,200),r.nextInt(10,41))
             val peers = List(r.nextInt(12)) { Slot(r.nextBoolean(),r.nextInt(1,101),r.nextInt(1,56)) }
-            val actual = EdgePlacement.choose(wanted,0,100,4,peers)
+            val actual = MiniWindowPlacement.choose(wanted,0,100,4,peers)
             assertTrue(actual.center in 0..100)
             for (edge in listOf(wanted.left,!wanted.left)) {
                 val free = (0..100).filter { c -> peers.none { p ->

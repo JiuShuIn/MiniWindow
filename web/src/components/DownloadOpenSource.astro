@@ -1,0 +1,42 @@
+---
+import { REPO_URL } from '../data/project';
+import type { SiteCopy } from '../i18n/types';
+
+interface Props {
+  copy: SiteCopy;
+}
+
+const { copy } = Astro.props;
+---
+
+<section id="download" class="py-16 mw-hairline-t bg-[var(--bg-subtle)] sm:py-28">
+  <div class="mx-auto max-w-4xl px-5 text-center sm:px-8" data-reveal="up">
+    <h2 class="text-balance text-[clamp(1.95rem,4.5vw,3.5rem)] leading-[1.1] font-semibold tracking-[-0.032em] text-[var(--ink-primary)]">
+      {copy.download.title}
+    </h2>
+
+    <p class="mx-auto mt-5 max-w-lg text-[16.5px] leading-[1.7] text-[var(--ink-secondary)]">
+      {copy.download.subtitle}
+    </p>
+
+    <div class="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+      <a
+        href={copy.download.primaryHref}
+        class="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--accent)] px-6 text-[14.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] dark:text-[#062e6f] sm:h-12 sm:px-7"
+      >
+        <span>{copy.download.primaryBtn}</span>
+        <span aria-hidden="true">→</span>
+      </a>
+
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-6 text-[14.5px] font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-elevated)] sm:h-12 sm:px-7"
+      >
+        <span>{copy.download.githubBtn}</span>
+        <span aria-hidden="true" class="text-[13px] opacity-60">↗</span>
+      </a>
+    </div>
+  </div>
+</section>

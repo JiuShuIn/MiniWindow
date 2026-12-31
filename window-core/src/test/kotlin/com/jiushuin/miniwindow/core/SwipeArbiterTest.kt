@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SwipeArbiterTest {
+    @Test fun smallChangesAcrossPromptAndReleaseThresholdsAreNeverDropped() {
+        for (boundary in listOf(SwipeProgress.HIDE, SwipeProgress.SHOW, SwipeProgress.EXIT, SwipeProgress.ENTER)) {
+            assertTrue(SwipeProgress.shouldUpdate(boundary - .001f, boundary))
+            assertTrue(SwipeProgress.shouldUpdate(boundary, boundary - .001f))
+            assertFalse(SwipeProgress.shouldUpdate(boundary, boundary + .001f))
+        }
+    }
+
+    @Test fun progressIsCoalescedOnlyUntilTheChangeIsVisible() {
+        assertFalse(SwipeProgress.shouldUpdate(2.2f, 2.201f))
+        assertFalse(SwipeProgress.shouldUpdate(2.2f, 2.203f))
+        assertTrue(SwipeProgress.shouldUpdate(2.2f, 2.205f))
+        assertFalse(SwipeProgress.shouldUpdate(2.2f, Float.NaN))
+    }
+
     @Test fun nextSwipeInvalidatesEvenTheSameTask() {
         val state = SwipeArbiter()
         val first = state.begin()

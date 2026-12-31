@@ -1,0 +1,439 @@
+---
+import { Image, getImage } from 'astro:assets';
+import sidebarPoster from '../assets/screens/feature-sidebar-poster.webp';
+import dockPoster from '../assets/screens/feature-dock-poster.webp';
+import multiPoster from '../assets/screens/feature-multi-poster.webp';
+import shortcutsImg from '../assets/screens/feature-shortcuts.webp';
+import framerateImg from '../assets/screens/feature-framerate.webp';
+import appearanceImg from '../assets/screens/feature-appearance.webp';
+import sidebarPosterEn from '../assets/screens/feature-en-sidebar-poster.webp';
+import dockPosterEn from '../assets/screens/feature-en-dock-poster.webp';
+import multiPosterEn from '../assets/screens/feature-en-multi-poster.webp';
+import shortcutsImgEn from '../assets/screens/feature-en-shortcuts.webp';
+import framerateImgEn from '../assets/screens/feature-en-framerate.webp';
+import appearanceImgEn from '../assets/screens/feature-en-appearance.webp';
+import type { FeatureCardKey, Locale, SiteCopy } from '../i18n/types';
+
+interface Props {
+  copy: SiteCopy;
+  locale?: Locale;
+}
+
+const { copy, locale = 'zh-cn' } = Astro.props;
+const isEn = locale === 'en';
+
+const [sidebarPosterOpt, dockPosterOpt, multiPosterOpt] = await Promise.all([
+  getImage({ src: isEn ? sidebarPosterEn : sidebarPoster, width: 540, format: 'webp', quality: 88 }),
+  getImage({ src: isEn ? dockPosterEn : dockPoster, width: 540, format: 'webp', quality: 88 }),
+  getImage({ src: isEn ? multiPosterEn : multiPoster, width: 540, format: 'webp', quality: 88 }),
+]);
+
+const posterMap: Partial<Record<FeatureCardKey, string>> = {
+  sidebar: sidebarPosterOpt.src,
+  dock: dockPosterOpt.src,
+  multi: multiPosterOpt.src,
+};
+
+const screenMap: Partial<Record<FeatureCardKey, ImageMetadata>> = {
+  launch: isEn ? shortcutsImgEn : shortcutsImg,
+  framerate: isEn ? framerateImgEn : framerateImg,
+  appearance: isEn ? appearanceImgEn : appearanceImg,
+};
+---
+
+<section id="features" class="overflow-x-clip py-12 mw-hairline-t sm:py-20 md:py-24">
+  <div class="mx-auto max-w-6xl px-5 sm:px-8">
+    <header class="max-w-2xl" data-reveal="up">
+      <p class="text-[12.5px] font-medium tracking-[0.08em] uppercase text-[var(--accent)]">
+        {copy.features.eyebrow}
+      </p>
+      <h2 class="mt-4 text-[clamp(2rem,3.6vw,2.75rem)] leading-[1.14] font-semibold tracking-[-0.03em] text-[var(--ink-primary)]">
+        {copy.features.title}
+      </h2>
+    </header>
+  </div>
+
+  <!-- Apple-style horizontal scroll-snap highlights carousel (auto-advancing slideshow + looping videos) -->
+  <div
+    class="mt-5 sm:mt-10 md:mt-12"
+    data-feature-carousel
+    data-carousel-paused="false"
+    data-play-label={copy.features.playLabel}
+    data-pause-label={copy.features.pauseLabel}
+    data-reveal="up"
+  >
+    <div
+      data-carousel-track
+      tabindex="0"
+      role="region"
+      aria-roledescription="carousel"
+      aria-label={copy.features.title}
+      class="mw-carousel-track no-scrollbar"
+    >
+      {
+        copy.features.cards.map((card, idx) => {
+          const poster = posterMap[card.key];
+          const img = screenMap[card.key];
+          return (
+            <article
+              data-carousel-slide={idx}
+              class="mw-carousel-card relative flex shrink-0 flex-col justify-between gap-5 overflow-hidden rounded-[28px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-6 pt-6 pb-7 sm:gap-7 sm:p-8 md:grid md:grid-cols-12 md:items-center md:gap-10 md:p-10"
+            >
+              <span
+                aria-hidden="true"
+                class="mw-card-watermark tnum pointer-events-none select-none"
+              >
+                {card.index}
+              </span>
+
+              <div class="relative z-10 pt-11 sm:pt-14 md:col-span-6 md:pt-0 md:pl-2">
+                <h3 class="text-balance text-[1.45rem] leading-[1.2] font-semibold tracking-[-0.028em] text-[var(--ink-primary)] sm:text-[1.75rem] md:text-[2.25rem]">
+                  {card.title}
+                </h3>
+                <p class="mt-2.5 max-w-md text-[13.5px] leading-[1.64] text-[var(--ink-secondary)] sm:mt-3.5 sm:text-[15.5px] sm:leading-[1.72]">
+                  {card.description}
+                </p>
+              </div>
+
+              <div class="relative z-10 flex justify-center md:col-span-6 md:justify-end">
+                <div class="device-shell w-[min(45vw,164px,calc(42svh*0.45))] sm:w-[212px] md:w-[244px]">
+                  <div class="device-screen relative aspect-[9/20] w-full">
+                    {card.videoSrc ? (
+                      <video
+                        data-card-video
+                        data-video-src={card.videoSrc}
+                        poster={poster}
+                        muted
+                        loop
+                        playsinline
+                        preload="none"
+                        aria-label={card.alt}
+                        class="h-full w-full object-cover"
+                      />
+                    ) : (
+                      img && (
+                        <Image
+                          src={img}
+                          alt={card.alt}
+                          widths={[360, 540]}
+                          sizes="(max-width: 640px) 164px, (max-width: 768px) 212px, 244px"
+                          format="webp"
+                          quality={88}
+                          loading="lazy"
+                          decoding="async"
+                          class="h-full w-full object-cover"
+                        />
+                      )
+                    )}
+                  </div>
+                </div>
+              </div>
+            </article>
+          );
+        })
+      }
+    </div>
+
+    <!-- Centered Apple-style progress pill + arrows + Slideshow Play/Pause toggle -->
+    <div class="mx-auto mt-5 flex max-w-6xl items-center justify-center gap-2.5 px-5 sm:mt-8 sm:gap-3 sm:px-8">
+      <button
+        type="button"
+        data-carousel-prev
+        aria-label={copy.features.prevLabel}
+        class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--nav-pill-bg)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-elevated)] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-10 sm:w-10"
+      >
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </button>
+
+      <div
+        role="tablist"
+        aria-label={copy.features.title}
+        class="mw-nav-pill inline-flex h-9 items-center gap-2 rounded-full px-3.5 sm:h-10 sm:px-4"
+      >
+        {
+          copy.features.cards.map((_card, idx) => (
+            <button
+              type="button"
+              role="tab"
+              data-carousel-dot={idx}
+              aria-selected={idx === 0 ? 'true' : 'false'}
+              aria-label={copy.features.dotLabel.replace('{n}', String(idx + 1))}
+              class="mw-carousel-dot cursor-pointer"
+            >
+              <span class="mw-carousel-dot-fill" aria-hidden="true" />
+            </button>
+          ))
+        }
+      </div>
+
+      <button
+        type="button"
+        data-carousel-next
+        aria-label={copy.features.nextLabel}
+        class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--nav-pill-bg)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-elevated)] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer sm:h-10 sm:w-10"
+      >
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 18l6-6-6-6" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        data-carousel-playback
+        aria-label={copy.features.pauseLabel}
+        aria-pressed="false"
+        class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--nav-pill-bg)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-elevated)] cursor-pointer sm:h-10 sm:w-10"
+      >
+        <!-- Pause icon (shown while auto-playing slideshow) -->
+        <svg data-icon-pause class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="5" width="4" height="14" rx="1" />
+          <rect x="14" y="5" width="4" height="14" rx="1" />
+        </svg>
+        <!-- Play icon (shown when paused) -->
+        <svg data-icon-play class="hidden h-3.5 w-3.5 translate-x-[1px]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M7 5.2v13.6a1 1 0 0 0 1.52.85l10.8-6.8a1 1 0 0 0 0-1.7L8.52 4.35A1 1 0 0 0 7 5.2z" />
+        </svg>
+      </button>
+    </div>
+  </div>
+</section>
+
+<script>
+  const AUTO_ADVANCE_MS = 4500;
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const roots = document.querySelectorAll<HTMLElement>('[data-feature-carousel]');
+
+  for (const root of roots) {
+    const track = root.querySelector<HTMLElement>('[data-carousel-track]');
+    const slides = Array.from(root.querySelectorAll<HTMLElement>('[data-carousel-slide]'));
+    const dots = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-carousel-dot]'));
+    const prevBtn = root.querySelector<HTMLButtonElement>('[data-carousel-prev]');
+    const nextBtn = root.querySelector<HTMLButtonElement>('[data-carousel-next]');
+    const playToggle = root.querySelector<HTMLButtonElement>('[data-carousel-playback]');
+    const iconPause = playToggle?.querySelector<SVGElement>('[data-icon-pause]');
+    const iconPlay = playToggle?.querySelector<SVGElement>('[data-icon-play]');
+    const playLabel = root.dataset.playLabel ?? 'Play slideshow';
+    const pauseLabel = root.dataset.pauseLabel ?? 'Pause slideshow';
+    if (!track || slides.length === 0) continue;
+
+    let activeIdx = 0;
+    let inViewport = false;
+    let userPaused = prefersReduced;
+    let autoTimer = 0;
+    let lastResetKey = -1;
+    let programmaticTarget: number | null = null;
+    let settleTimer = 0;
+
+    // Exact snap-relative offset clamped to track maxScroll (prevents ultra-wide overshoot)
+    const getSlideScrollLeft = (idx: number) => {
+      const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+      return Math.min(maxScroll, Math.max(0, slides[idx].offsetLeft - slides[0].offsetLeft));
+    };
+
+    const clearProgrammatic = () => {
+      programmaticTarget = null;
+      if (settleTimer) {
+        window.clearTimeout(settleTimer);
+        settleTimer = 0;
+      }
+    };
+
+    const getSlideVideo = (idx: number) =>
+      slides[idx]?.querySelector<HTMLVideoElement>('video[data-card-video]') ?? null;
+
+    const ensureVideoSource = (video: HTMLVideoElement) => {
+      if (!video.src && video.dataset.videoSrc) {
+        video.src = video.dataset.videoSrc;
+        video.load();
+      }
+    };
+
+    const stopAutoTimer = () => {
+      if (autoTimer) {
+        window.clearTimeout(autoTimer);
+        autoTimer = 0;
+      }
+    };
+
+    const restartDotProgress = (idx: number) => {
+      for (let i = 0; i < dots.length; i++) {
+        const fill = dots[i].querySelector<HTMLElement>('.mw-carousel-dot-fill');
+        if (!fill) continue;
+        fill.style.animation = 'none';
+        if (i === idx) {
+          // Force reflow so switching cards restarts the linear fill cleanly
+          void fill.offsetWidth;
+          fill.style.animation = '';
+        }
+      }
+    };
+
+    const shouldAutoPlay = () =>
+      inViewport && !document.hidden && !userPaused && !prefersReduced && slides.length > 1;
+
+    const scheduleAutoAdvance = (forceReset = false) => {
+      stopAutoTimer();
+      const active = shouldAutoPlay();
+      root.dataset.carouselPaused = String(!active);
+      if (!active) return;
+      if (forceReset || lastResetKey !== activeIdx) {
+        lastResetKey = activeIdx;
+        restartDotProgress(activeIdx);
+      }
+      autoTimer = window.setTimeout(() => {
+        goTo((activeIdx + 1) % slides.length, true);
+      }, AUTO_ADVANCE_MS);
+    };
+
+    const syncPlaybackUI = () => {
+      if (!playToggle) return;
+      playToggle.setAttribute('aria-pressed', String(userPaused));
+      playToggle.setAttribute('aria-label', userPaused ? playLabel : pauseLabel);
+      if (iconPause && iconPlay) {
+        iconPause.classList.toggle('hidden', userPaused);
+        iconPlay.classList.toggle('hidden', !userPaused);
+      }
+    };
+
+    const syncVideos = () => {
+      for (let i = 0; i < slides.length; i++) {
+        const video = getSlideVideo(i);
+        if (!video) continue;
+        if (i === activeIdx && inViewport && !document.hidden && !userPaused) {
+          ensureVideoSource(video);
+          video.play().catch(() => {
+            // ignore autoplay block silently; crisp poster remains visible
+          });
+        } else {
+          video.pause();
+        }
+      }
+      syncPlaybackUI();
+    };
+
+    const syncUI = (idx: number, resetTimer = false) => {
+      const clamped = Math.max(0, Math.min(slides.length - 1, idx));
+      const changed = clamped !== activeIdx;
+      activeIdx = clamped;
+      for (let i = 0; i < dots.length; i++) {
+        dots[i].setAttribute('aria-selected', String(i === activeIdx));
+      }
+      if (prevBtn) prevBtn.disabled = activeIdx === 0;
+      if (nextBtn) nextBtn.disabled = activeIdx === slides.length - 1;
+      syncVideos();
+      if (changed || resetTimer) {
+        scheduleAutoAdvance(true);
+      } else {
+        root.dataset.carouselPaused = String(!shouldAutoPlay());
+      }
+    };
+
+    const goTo = (idx: number, resetTimer = true) => {
+      const clamped = Math.max(0, Math.min(slides.length - 1, idx));
+      const target = slides[clamped];
+      if (!target) return;
+      const distSlides = Math.abs(clamped - activeIdx);
+      clearProgrammatic();
+      programmaticTarget = clamped;
+      settleTimer = window.setTimeout(clearProgrammatic, Math.max(1100, distSlides * 420));
+      track.scrollTo({ left: getSlideScrollLeft(clamped), behavior: 'smooth' });
+      syncUI(clamped, resetTimer);
+    };
+
+    const computeClosest = () => {
+      const scrollLeft = track.scrollLeft;
+      let best = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < slides.length; i++) {
+        const dist = Math.abs(getSlideScrollLeft(i) - scrollLeft);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      }
+      return best;
+    };
+
+    track.addEventListener('pointerdown', clearProgrammatic, { passive: true });
+    track.addEventListener('wheel', clearProgrammatic, { passive: true });
+    track.addEventListener('touchstart', clearProgrammatic, { passive: true });
+    track.addEventListener('scrollend', () => {
+      if (programmaticTarget !== null) {
+        clearProgrammatic();
+      }
+    });
+
+    let rafId = 0;
+    track.addEventListener(
+      'scroll',
+      () => {
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          if (programmaticTarget !== null) {
+            if (Math.abs(track.scrollLeft - getSlideScrollLeft(programmaticTarget)) <= 4) {
+              clearProgrammatic();
+            }
+            return;
+          }
+          syncUI(computeClosest());
+        });
+      },
+      { passive: true }
+    );
+
+    prevBtn?.addEventListener('click', () => goTo(activeIdx - 1, true));
+    nextBtn?.addEventListener('click', () => goTo(activeIdx + 1, true));
+    for (let i = 0; i < dots.length; i++) {
+      dots[i].addEventListener('click', () => goTo(i, true));
+    }
+
+    playToggle?.addEventListener('click', () => {
+      userPaused = !userPaused;
+      syncVideos();
+      scheduleAutoAdvance(true);
+    });
+
+    track.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goTo(activeIdx + 1, true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goTo(activeIdx - 1, true);
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      syncVideos();
+      scheduleAutoAdvance(true);
+    });
+
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          const nextVisible = entries.some((entry) => entry.isIntersecting);
+          if (nextVisible === inViewport) return;
+          inViewport = nextVisible;
+          syncVideos();
+          scheduleAutoAdvance(true);
+        },
+        { threshold: 0.25 }
+      );
+      io.observe(root);
+    } else {
+      inViewport = true;
+    }
+
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(() => {
+        if (programmaticTarget !== null) return;
+        syncUI(computeClosest());
+      }).observe(track);
+    }
+
+    syncUI(0, true);
+  }
+</script>
