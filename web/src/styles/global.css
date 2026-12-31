@@ -76,10 +76,15 @@
       sans-serif;
     /* Keep auto so GSAP ScrollTrigger scrub & refresh stay razor-sharp */
     scroll-behavior: auto;
+    overflow-x: clip;
     touch-action: manipulation;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  code {
+    overflow-wrap: anywhere;
   }
 
   body {
@@ -310,6 +315,7 @@
   position: fixed;
   inset: 0;
   z-index: 70;
+  overflow: clip;
   pointer-events: none;
   visibility: hidden;
   transition: visibility 0.28s ease;

@@ -27,7 +27,7 @@ export function appendSafeInline(parent: Node, text: string): void {
     } else if (token.startsWith('`') && token.endsWith('`')) {
       const code = document.createElement('code');
       code.className =
-        'rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--ink-primary)]';
+        'rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--ink-primary)] [overflow-wrap:anywhere]';
       code.textContent = token.slice(1, -1);
       parent.appendChild(code);
     } else {
@@ -37,7 +37,7 @@ export function appendSafeInline(parent: Node, text: string): void {
         a.href = linkMatch[2];
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
-        a.className = 'text-[var(--accent)] underline underline-offset-4 hover:opacity-80';
+        a.className = 'text-[var(--accent)] underline underline-offset-4 hover:opacity-80 [overflow-wrap:anywhere]';
         a.textContent = linkMatch[1];
         parent.appendChild(a);
       } else {

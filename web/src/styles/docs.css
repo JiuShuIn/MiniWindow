@@ -82,6 +82,11 @@
 }
 
 @layer components {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
@@ -575,6 +580,11 @@
     font-size: 0.98rem;
     line-height: 1.78;
     letter-spacing: 0.005em;
+    overflow-wrap: break-word;
+  }
+
+  .sl-markdown-content a {
+    overflow-wrap: anywhere;
   }
 
   .sl-markdown-content h2 {
@@ -598,6 +608,7 @@
     padding: 0.12rem 0.38rem;
     font-size: 0.875em;
     border: 1px solid var(--sl-color-hairline-light);
+    overflow-wrap: anywhere;
   }
 
   /* Horizontal scroll safety for wide tables on mobile */

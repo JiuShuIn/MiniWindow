@@ -132,7 +132,7 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
                 </a>
               </div>
 
-              <div class="mt-5 space-y-3.5 text-[15px] leading-[1.76] text-[var(--ink-secondary)]">
+              <div class="mt-5 min-w-0 space-y-3.5 text-[15px] leading-[1.76] text-[var(--ink-secondary)] [overflow-wrap:break-word]">
                 {rel.notice && (
                   <p class="mb-3 text-[12.5px] text-[var(--ink-muted)]">{rel.notice}</p>
                 )}
@@ -150,13 +150,13 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
                           seg.type === 'strong' ? (
                             <strong class="font-semibold text-[var(--ink-primary)]">{seg.value}</strong>
                           ) : seg.type === 'code' ? (
-                            <code class="rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--ink-primary)]">{seg.value}</code>
+                            <code class="rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--ink-primary)] [overflow-wrap:anywhere]">{seg.value}</code>
                           ) : seg.type === 'link' ? (
                             <a
                               href={seg.href}
                               target="_blank"
                               rel="noopener noreferrer"
-                              class="text-[var(--accent)] underline underline-offset-4 hover:opacity-80"
+                              class="text-[var(--accent)] underline underline-offset-4 hover:opacity-80 [overflow-wrap:anywhere]"
                             >
                               {seg.value}
                             </a>
@@ -315,7 +315,7 @@ const intlLocale = locale === 'en' ? 'en-US' : 'zh-CN';
             article.appendChild(headRow);
 
             const bodyDiv = document.createElement('div');
-            bodyDiv.className = 'mt-5 space-y-3.5 text-[15px] leading-[1.76] text-[var(--ink-secondary)]';
+            bodyDiv.className = 'mt-5 min-w-0 space-y-3.5 text-[15px] leading-[1.76] text-[var(--ink-secondary)] [overflow-wrap:break-word]';
             const body = typeof rel.body === 'string' ? rel.body.trim() : '';
             renderSmartReleaseBody(bodyDiv, {
               liveBody: body,
