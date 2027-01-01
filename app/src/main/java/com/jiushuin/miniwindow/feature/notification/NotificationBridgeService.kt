@@ -223,6 +223,9 @@ class NotificationBridgeService : NotificationListenerService(),
             replacement.addAction(
                 Notification.Action.Builder(bridgedSmallIcon, getString(R.string.notification_open_window), action).build()
             )
+            // Reusing each action preserves the source PendingIntent, inline replies,
+            // semantic action and lock-screen authentication requirements.
+            original.actions?.forEach { replacement.addAction(it) }
             if (original.timeoutAfter > 0L) {
                 // Delayed listener delivery must not extend or revive a timed notification.
                 val elapsed = (System.currentTimeMillis() - sbn.postTime).coerceAtLeast(0L)

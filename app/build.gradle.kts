@@ -106,9 +106,9 @@ val hasReleaseSigning = releaseStorePath != null &&
 
 // miniWindowBuild increments for every app APK. miniWindowKernelBuild only increments
 // when system-injected code (host, window-core, or IPC) changes.
-val miniWindowVersion = "1.1.0"
-val miniWindowBuild = 90
-val miniWindowKernelBuild = 86
+val miniWindowVersion = "1.2.0"
+val miniWindowBuild = 95
+val miniWindowKernelBuild = 90
 
 extensions.configure<BasePluginExtension> {
     archivesName.set("MiniWindow")

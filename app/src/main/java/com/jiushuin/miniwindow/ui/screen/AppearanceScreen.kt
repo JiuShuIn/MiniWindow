@@ -21,6 +21,7 @@ import blur.compose.TriggerRow
 import com.jiushuin.miniwindow.R
 import com.jiushuin.miniwindow.core.WindowOptions
 import com.jiushuin.miniwindow.platform.AppLanguage
+import com.jiushuin.miniwindow.platform.AppThemeMode
 import com.jiushuin.miniwindow.ui.MiniWindowState
 
 @Composable
@@ -29,6 +30,13 @@ fun AppearanceScreen(
     onBack: () -> Unit
 ) {
     val overlay = LocalOverlayController.current
+    val themeAnchor = "appearance.theme"
+    val themeTitle = stringResource(R.string.appearance_theme)
+    val currentThemeLabel = when (state.themeMode) {
+        AppThemeMode.SYSTEM -> stringResource(R.string.appearance_theme_system)
+        AppThemeMode.DARK -> stringResource(R.string.appearance_theme_dark)
+        AppThemeMode.LIGHT -> stringResource(R.string.appearance_theme_light)
+    }
     val languageAnchor = "appearance.language"
     val languageTitle = stringResource(R.string.appearance_language)
     val currentLanguageLabel = when (state.appLanguage) {
@@ -93,6 +101,51 @@ fun AppearanceScreen(
                         checked = state.liveBlur,
                         onCheckedChange = state::updateLiveBlur
                     )
+                    SettingsDivider(insetStart = BlurLayout.rowInset)
+                    TriggerRow(
+                        title = themeTitle,
+                        value = currentThemeLabel,
+                        modifier = Modifier.padding(12.dp),
+                        anchorId = themeAnchor,
+                        overlayController = overlay
+                    ) {
+                        overlay.open(
+                            ExpressiveModalRequest(
+                                anchorId = themeAnchor,
+                                title = themeTitle
+                            ) { dismiss ->
+                                Column {
+                                    RadioSettingRow(
+                                        title = stringResource(R.string.appearance_theme_system),
+                                        summary = stringResource(R.string.appearance_theme_system_summary),
+                                        selected = state.themeMode == AppThemeMode.SYSTEM,
+                                        enabled = true
+                                    ) {
+                                        state.updateThemeMode(AppThemeMode.SYSTEM)
+                                        dismiss()
+                                    }
+                                    RadioSettingRow(
+                                        title = stringResource(R.string.appearance_theme_dark),
+                                        summary = stringResource(R.string.appearance_theme_dark_summary),
+                                        selected = state.themeMode == AppThemeMode.DARK,
+                                        enabled = true
+                                    ) {
+                                        state.updateThemeMode(AppThemeMode.DARK)
+                                        dismiss()
+                                    }
+                                    RadioSettingRow(
+                                        title = stringResource(R.string.appearance_theme_light),
+                                        summary = stringResource(R.string.appearance_theme_light_summary),
+                                        selected = state.themeMode == AppThemeMode.LIGHT,
+                                        enabled = true
+                                    ) {
+                                        state.updateThemeMode(AppThemeMode.LIGHT)
+                                        dismiss()
+                                    }
+                                }
+                            }
+                        )
+                    }
                     SettingsDivider(insetStart = BlurLayout.rowInset)
                     TriggerRow(
                         title = languageTitle,

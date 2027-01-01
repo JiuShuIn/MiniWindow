@@ -20,9 +20,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Standard 4-tier optical material thicknesses per JSI-DEV-STD-3.0 §5.
- */
 enum class BlurMaterialThickness(
     val blurRadius: Dp,
     val lightAlpha: Float,

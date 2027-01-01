@@ -49,6 +49,10 @@ internal object WindowRuntime {
     }
 
     private object Tasks : TaskStackListener() {
+        // Starting an Activity from a different package inside the same task need
+        // not generate either a display change or a moved-to-front callback.
+        override fun onTaskStackChanged() = FrameRateController.onTaskStackChanged()
+
         override fun onTaskDisplayChanged(taskId: Int, newDisplayId: Int) {
             if (!hasActiveWindows && !FrameRateController.needsPrimaryCheck) return
             runOnMainThread { route(taskId, newDisplayId) }
@@ -60,8 +64,8 @@ internal object WindowRuntime {
             val display = runCatching { XposedHelpers.getIntField(taskInfo, "displayId") }.getOrNull() ?: return
             val target = getWindow(display)
             if (target == null) {
-                if (display == Display.DEFAULT_DISPLAY && FrameRateController.needsPrimaryCheck) {
-                    FrameRateController.onTaskReturnedToPrimary(task)
+                if (display >= Display.DEFAULT_DISPLAY && FrameRateController.needsPrimaryCheck) {
+                    FrameRateController.onTaskOutsideWindows(task)
                 }
                 return
             }
@@ -108,8 +112,8 @@ internal object WindowRuntime {
                 SystemTaskController.restoreTaskSurfaceLayerAndFocus(task)
             }
         }
-        if (display == Display.DEFAULT_DISPLAY) {
-            FrameRateController.onTaskReturnedToPrimary(task)
+        if (display >= Display.DEFAULT_DISPLAY && !isManagedDisplay(display)) {
+            FrameRateController.onTaskOutsideWindows(task, displayChanged = true)
         } else {
             FrameRateController.reconcile()
         }
@@ -118,7 +122,7 @@ internal object WindowRuntime {
     fun attach(scene: WindowScene): Boolean {
         val oldFocus = windowRegistry.state.focusTarget
         if (!scene.active || !windowRegistry.attach(scene.displayId, scene, scene.normal)) return false
-        WindowHostBinder.presenceChanged()
+        WindowHostBinder.inputRoutingChanged()
         WindowLaunchController.attached(scene)
         reflectFocusChange(oldFocus)
         FrameRateController.reconcile()
@@ -132,7 +136,7 @@ internal object WindowRuntime {
         WindowLaunchController.released(scene)
         com.jiushuin.miniwindow.host.hook.WindowImeBridge.forget(scene)
         if (!windowRegistry.detach(scene.displayId, scene)) return
-        WindowHostBinder.presenceChanged()
+        WindowHostBinder.inputRoutingChanged()
         FrameRateController.reconcile(immediate = true)
         transfers.values.filter { it.scene === scene }.forEach { it.cancel() }
     }
@@ -163,6 +167,7 @@ internal object WindowRuntime {
             HiddenDockController.raiseHiddenDockInWms()
         }
         if (previous !== windowRegistry.state.focusTarget || restoring) {
+            WindowHostBinder.inputRoutingChanged()
             reflectFocusChange(previous, restoring)
             FrameRateController.reconcile(immediate = restoring)
         }
@@ -170,6 +175,7 @@ internal object WindowRuntime {
 
     fun clearBackFocusIfMatches(displayId: Int, transitioning: Boolean = false) {
         if (windowRegistry.blur(displayId)) {
+            WindowHostBinder.inputRoutingChanged()
             getWindow(displayId)?.setFocusedHighlight(false, transitioning)
             if (!transitioning) FrameRateController.reconcile()
         }
@@ -245,17 +251,17 @@ internal object WindowRuntime {
         if (fpsChanged) FrameRateController.reconcile(immediate = FrameRateController.hasActiveOverrides)
     }
 
-    fun moveTaskToDisplay(task: Int, display: Int) {
+    fun moveTaskToDisplay(task: Int, display: Int, retry: Boolean = false) {
         val target = getWindow(display)?.takeIf { it.active && it.taskId == task } ?: return
         if (task <= 0 || transfers[task]?.scene === target) return
         transfers[task]?.cancel()
-        val next = Transfer(task, target)
+        val next = Transfer(task, target, retry)
         transfers[task] = next
         transferPending = true
         next.run()
     }
 
-    private class Transfer(val task: Int, val scene: WindowScene) : Runnable {
+    private class Transfer(val task: Int, val scene: WindowScene, val retry: Boolean) : Runnable {
         private val deadline = SystemClock.uptimeMillis() + 1920L
         private var delay = if (TaskMigrationHook.observesTransitionEnd) 48L else 16L
 
@@ -289,6 +295,11 @@ internal object WindowRuntime {
                 // Some versions return before the task actually changes display.
                 if (!hasTaskOnDisplay(destination) && SystemTaskController.isOnDisplay(task, destination)) {
                     route(task, destination, front = true)
+                }
+                // Start the recovery clock only after the actual move. A Shell transition
+                // may hold the first request for longer than the entire retry interval.
+                if (!retry && scene.active && getWindow(destination) === scene && !hasTaskOnDisplay(destination)) {
+                    scene.verifyTaskMove()
                 }
             }.onFailure {
                 HostLog.w("Task move failed, reopening its component", it)

@@ -3,7 +3,6 @@ package com.jiushuin.miniwindow.host.runtime
 import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.Choreographer
 import android.view.TextureView
 import com.jiushuin.miniwindow.core.TextureFramePacer
@@ -28,22 +27,24 @@ internal class WindowSurfaceTexture(
     private var followVsync = false
     private var pendingVsync: Choreographer? = null
     private var activeListener: OnFrameAvailableListener? = null
+    val tracksProducerFrames get() = activeListener != null
     private var activeHandler: Handler? = null
-    private var deferred: OnFrameAvailableListener? = null
-    private var delivery: Handler? = null
+    private var deferred = false
 
     private val flushRunnable = Runnable {
         flushScheduled = false
         if (isReleased || paused || frame == Frame.HELD || !throttledPending) return@Runnable
         val listener = activeListener ?: return@Runnable
-        deliverThrottled(listener, SystemClock.elapsedRealtimeNanos())
+        deliverThrottled(listener, System.nanoTime())
     }
 
     // At most one notification per host frame. TextureView latches the newest buffer.
     // A static mini window schedules no callbacks until the producer has new content.
-    private val frameCallback = Choreographer.FrameCallback {
+    private val frameCallback = Choreographer.FrameCallback { frameTimeNs ->
         pendingVsync = null
-        flushRunnable.run()
+        if (!paused && throttledPending && !isReleased && frame != Frame.HELD) {
+            activeListener?.let { deliverThrottled(it, frameTimeNs) }
+        }
     }
 
     init {
@@ -73,7 +74,6 @@ internal class WindowSurfaceTexture(
         pendingVsync = null
         if (flushScheduled) {
             activeHandler?.removeCallbacks(flushRunnable)
-            delivery?.removeCallbacks(flushRunnable)
             flushScheduled = false
         }
         throttledPending = false
@@ -87,7 +87,8 @@ internal class WindowSurfaceTexture(
     }
 
     private fun paceFrame(listener: OnFrameAvailableListener, handler: Handler) {
-        val nowNs = SystemClock.elapsedRealtimeNanos()
+        // Use the same monotonic clock as Choreographer's frame timestamp.
+        val nowNs = System.nanoTime()
         val delayMs = pacing.delayMs(nowNs)
         if (delayMs == 0L) {
             if (throttledPending) cancelPendingFlush()
@@ -102,8 +103,7 @@ internal class WindowSurfaceTexture(
         cancelPendingFlush()
         activeListener = null
         activeHandler = null
-        deferred = null
-        delivery = null
+        deferred = false
         pacing.reset()
         val registration = ++generation
         if (frame == Frame.HELD) {
@@ -121,7 +121,7 @@ internal class WindowSurfaceTexture(
         super.setOnFrameAvailableListener({ source ->
             if (registration == generation) {
                 if (paused) {
-                    deferUntilVisible(listener, handler)
+                    deferUntilVisible()
                 } else if (followVsync) {
                     if (pendingVsync == null) {
                         throttledPending = true
@@ -151,11 +151,10 @@ internal class WindowSurfaceTexture(
         paceFrame(listener, handler)
     }
 
-    private fun deferUntilVisible(listener: OnFrameAvailableListener, handler: Handler) {
+    private fun deferUntilVisible() {
         cancelPendingFlush()
         generation++
-        deferred = listener
-        delivery = handler
+        deferred = true
         super.setOnFrameAvailableListener(null, null)
     }
 
@@ -163,16 +162,16 @@ internal class WindowSurfaceTexture(
         if (isReleased || frame == Frame.HELD || paused == value) return
         paused = value
         if (value) {
-            // Also preserve the final static buffer if we hide between its arrival and vsync.
-            val listener = activeListener
-            val handler = activeHandler
-            if (throttledPending && listener != null && handler != null) deferUntilVisible(listener, handler)
+            // Disconnect immediately if a buffer is in flight. An idle texture
+            // detaches on the first new buffer, so wake-up never invents a frame.
+            if ((throttledPending || frame == Frame.QUEUED) && activeListener != null) deferUntilVisible()
             return
         }
-        val listener = deferred ?: return
-        setOnFrameAvailableListener(listener, delivery)
+        if (!deferred) return
+        val listener = activeListener ?: return
+        setOnFrameAvailableListener(listener, activeHandler)
         // Replaying this notification is necessary for apps with a static last frame.
-        deliverThrottled(listener, SystemClock.elapsedRealtimeNanos())
+        deliverThrottled(listener, System.nanoTime())
     }
 
     /** TextureView also calls onSurfaceTextureUpdated on the first empty draw. */
@@ -204,8 +203,7 @@ internal class WindowSurfaceTexture(
         cancelPendingFlush()
         activeListener = null
         activeHandler = null
-        deferred = null
-        delivery = null
+        deferred = false
         super.release()
     }
 }

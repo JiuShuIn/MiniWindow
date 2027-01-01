@@ -7,11 +7,11 @@ data class WindowOptions(
     val landscape: Int = 90,
     val miniature: Int = 20,
     val dim: Int = 0,
-    val manualRotation: Boolean = false,
     val limit: Int = 4,
     val focusedFps: Int = 0,
     val unfocusedFps: Int = 0,
     val miniFps: Int = 0,
+    val alwaysShowRotate: Boolean = false,
 ) {
     companion object {
         val DEFAULT = WindowOptions()
@@ -47,7 +47,7 @@ data class WindowOptions(
     // The count limit applies to admission and does not change any existing view.
     fun sameLayoutAs(other: WindowOptions) =
         dpi == other.dpi && portrait == other.portrait && landscape == other.landscape &&
-            miniature == other.miniature && dim == other.dim && manualRotation == other.manualRotation
+            miniature == other.miniature && dim == other.dim
 
     fun sameFrameRatesAs(other: WindowOptions) =
         focusedFps == other.focusedFps && unfocusedFps == other.unfocusedFps && miniFps == other.miniFps

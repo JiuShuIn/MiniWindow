@@ -20,11 +20,17 @@ The [launcher integration](../app/src/main/java/com/jiushuin/miniwindow/host/hoo
 
 ## How do I reset window size and orientation?
 
-Adjust portrait, landscape, and mini scale ratios under **Window & layout**. Turn off rotation lock to allow automatic orientation changes, or tap reset position and size if a window moves somewhere unexpected. Custom window DPI settings live under **Appearance**. Once the concurrent window limit is reached, the least recently used window is returned to the background first.
+Adjust portrait, landscape, and mini scale ratios under **Window & layout**. The top menu hides Rotate for fixed-orientation apps by default; toggle **Always show rotate button** to show it for all apps. To restore the window limit, size ratios, rotate button setting, and saved positions together, tap **Reset defaults** at the bottom of the page (if the window service is offline, a toast notes that only local settings were reset). Custom window DPI settings live under **Appearance**. Once the concurrent window limit is reached, the least recently used window is returned to the background first.
 
 ## Why isn't the notification floating-window option appearing?
 
-Check notification access, notification posting permission, and the **Window app notifications** channel. Enable **Open notifications in window** in **Shortcuts & notifications** and select the target app under **Notification apps**. For a cloned app sharing a package name, only one profile (main or clone) can be bridged at a time, while favorites in the sidebar can include both. Only dismissible standard notifications that launch an activity are processed (group summaries are skipped). Tapping the notification body opens the original destination screen; tapping **Open in window** launches the app's entry screen for the matching user profile.
+Check notification access, notification posting permission, and the **Window app notifications** channel. Enabling **Open notifications in window** in **Shortcuts & notifications** automatically checks these states and guides you to system settings if anything is disabled; then select target apps under **Notification apps**. For a cloned app sharing a package name, only one profile (main or clone) can be bridged at a time, while favorites in the sidebar can include both. Only dismissible standard notifications that launch an activity are processed (group summaries are skipped). Forwarded notifications preserve original action buttons (such as quick reply); tapping the notification body opens the original destination screen, while **Open in window** launches the app's entry screen for the matching user profile.
+
+## In-app update check or installation fails
+
+- **Check or download failed**: Verify your device can reach the official website download page (`miniwindow.jiushuin.com`) or GitHub Releases (`api.github.com` / `github.com`), then retry or download manually from Releases.
+- **Installer does not open**: Allow **Install unknown apps** (`REQUEST_INSTALL_PACKAGES`) for MiniWindow in system settings, then return to **About** and tap **Install update** again.
+- **APK verification failed**: In-app updates verify the downloaded APK's package name, version, and signing certificate (exact match or valid signing-key rotation lineage). Debug or self-signed builds cannot update in place with official release APKs—install with the matching key or update manually.
 
 ## Post-reboot verification checklist
 

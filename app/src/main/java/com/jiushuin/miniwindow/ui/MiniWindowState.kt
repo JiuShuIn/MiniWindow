@@ -21,13 +21,19 @@ import com.jiushuin.miniwindow.core.WindowOptions
 import com.jiushuin.miniwindow.data.windowOptions
 import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.ipc.ModuleStatus
+import com.jiushuin.miniwindow.ipc.DispatchResult
 import com.jiushuin.miniwindow.ipc.WindowClient
 import com.jiushuin.miniwindow.data.AppSelectionRepository
 import com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService
 import com.jiushuin.miniwindow.platform.AppLanguage
 import com.jiushuin.miniwindow.platform.AppLocale
+import com.jiushuin.miniwindow.platform.AppThemeMode
 import com.jiushuin.miniwindow.platform.PermissionUtils
+import com.jiushuin.miniwindow.update.AppUpdateManager
+import com.jiushuin.miniwindow.update.InstallLaunchResult
+import com.jiushuin.miniwindow.update.UpdateUiState
+import com.jiushuin.miniwindow.update.hasUpdate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,7 +58,7 @@ class MiniWindowState(context: Context) {
     val landscapeWidthPct get() = options.landscape
     val miniScalePct get() = options.miniature
     val dimmingAmount get() = options.dim
-    val lockRotation get() = options.manualRotation
+    val alwaysShowRotate get() = options.alwaysShowRotate
     val focusedFps get() = options.focusedFps
     val customFocusedFpsEnabled get() = focusedFps > 0
     val unfocusedFps get() = options.unfocusedFps
@@ -84,12 +90,28 @@ class MiniWindowState(context: Context) {
         private set
     var liveBlur by mutableStateOf(sp.getBoolean(PrefKeys.LIVE_BLUR, true))
         private set
-    var appLanguage by mutableStateOf(AppLocale.current(appContext))
+    var themeMode by mutableStateOf(
+        AppThemeMode.fromPref(sp.getInt(PrefKeys.THEME_MODE, AppThemeMode.SYSTEM.prefValue))
+    )
         private set
+    private var selectedLanguage by mutableStateOf<AppLanguage?>(null)
+    val appLanguage get() = selectedLanguage ?: AppLanguage.SYSTEM
     var privacyAccepted by mutableStateOf(
         sp.getInt(PrefKeys.PRIVACY_ACCEPTED_REV, -1) >= PrefKeys.PRIVACY_NOTICE_REV
     )
         private set
+    var autoCheckUpdate by mutableStateOf(sp.getBoolean(PrefKeys.AUTO_CHECK_UPDATE, true))
+        private set
+    var autoDownloadUpdate by mutableStateOf(sp.getBoolean(PrefKeys.AUTO_DOWNLOAD_UPDATE, false))
+        private set
+    internal var updateState by mutableStateOf(AppUpdateManager.state.value)
+        private set
+    internal var installPromptRelease by mutableStateOf(AppUpdateManager.installPromptRelease.value)
+        private set
+    internal var installingUpdate by mutableStateOf(false)
+        private set
+    val hasUpdateAvailable: Boolean
+        get() = updateState.hasUpdate
 
     // Counts from Room
     var quickAppCount by mutableIntStateOf(0)
@@ -130,8 +152,12 @@ class MiniWindowState(context: Context) {
             PrefKeys.KEEPALIVE_MODE -> keepAliveMode = sp.getInt(PrefKeys.KEEPALIVE_MODE, SidebarAccessibilityService.MODE_ID)
             PrefKeys.EXCLUDE_FROM_RECENTS -> hideFromRecent = sp.getBoolean(PrefKeys.EXCLUDE_FROM_RECENTS, false)
             PrefKeys.LIVE_BLUR -> liveBlur = sp.getBoolean(PrefKeys.LIVE_BLUR, true)
+            PrefKeys.THEME_MODE -> themeMode =
+                AppThemeMode.fromPref(sp.getInt(PrefKeys.THEME_MODE, AppThemeMode.SYSTEM.prefValue))
             PrefKeys.PRIVACY_ACCEPTED_REV -> privacyAccepted =
                 sp.getInt(PrefKeys.PRIVACY_ACCEPTED_REV, -1) >= PrefKeys.PRIVACY_NOTICE_REV
+            PrefKeys.AUTO_CHECK_UPDATE -> autoCheckUpdate = sp.getBoolean(PrefKeys.AUTO_CHECK_UPDATE, true)
+            PrefKeys.AUTO_DOWNLOAD_UPDATE -> autoDownloadUpdate = sp.getBoolean(PrefKeys.AUTO_DOWNLOAD_UPDATE, false)
         }
     }
 
@@ -144,7 +170,6 @@ class MiniWindowState(context: Context) {
         sp.registerOnSharedPreferenceChangeListener(spListener)
         applyOptions(sp.windowOptions())
         MiniWindowApplication.instance.isRunning.observeForever(runningObserver)
-        refreshStatus()
         scope.launch {
             SidebarForegroundService.running.collect { foregroundRunning = it }
         }
@@ -153,6 +178,12 @@ class MiniWindowState(context: Context) {
         }
         scope.launch {
             repository.notificationCount.collectLatest { notifyAppCount = it }
+        }
+        scope.launch {
+            AppUpdateManager.state.collectLatest { updateState = it }
+        }
+        scope.launch {
+            AppUpdateManager.installPromptRelease.collectLatest { installPromptRelease = it }
         }
     }
 
@@ -169,9 +200,9 @@ class MiniWindowState(context: Context) {
         overlayGranted = PermissionUtils.checkOverlayPermission(appContext)
         accessibilityEnabled = PermissionUtils.isAccessibilitySettingsOn(appContext)
         notificationListenerGranted = PermissionUtils.checkNotificationListenerPermission(appContext)
-        val currentLanguage = AppLocale.current(appContext)
-        if (currentLanguage != appLanguage) {
-            appLanguage = currentLanguage
+        val previousLanguage = selectedLanguage
+        selectedLanguage = AppLocale.current(appContext)
+        if (previousLanguage != null && selectedLanguage != previousLanguage) {
             MiniWindowApplication.instance.syncConfigToService()
         }
         if (pendingForegroundSwitch && !accessibilityEnabled) {
@@ -194,6 +225,7 @@ class MiniWindowState(context: Context) {
     fun acceptPrivacy() {
         privacyAccepted = true
         sp.edit { putInt(PrefKeys.PRIVACY_ACCEPTED_REV, PrefKeys.PRIVACY_NOTICE_REV) }
+        checkForUpdatesOnOpen()
     }
 
     private fun applyOptions(value: WindowOptions) {
@@ -236,10 +268,10 @@ class MiniWindowState(context: Context) {
     fun updateMiniFps(value: Int) =
         updateOption(PrefKeys.MINI_WINDOW_FPS, options.copy(miniFps = value), WindowOptions::miniFps)
 
-    fun updateLockRotation(value: Boolean) {
-        if (value == lockRotation) return
-        options = options.copy(manualRotation = value)
-        sp.edit { putBoolean(PrefKeys.LOCK_ROTATION, value) }
+    fun updateAlwaysShowRotate(value: Boolean) {
+        if (value == alwaysShowRotate) return
+        options = options.copy(alwaysShowRotate = value)
+        sp.edit { putBoolean(PrefKeys.ALWAYS_SHOW_ROTATE, value) }
     }
 
     fun updateMaxWindowCount(value: Int) = updateOption(
@@ -251,25 +283,29 @@ class MiniWindowState(context: Context) {
     fun setUnlimitedWindows(unlimited: Boolean) =
         updateMaxWindowCount(if (unlimited) 0 else lastLimitedMaxWindowCount)
 
-    fun resetWindowLayoutDefaults() {
+    fun resetWindowLayoutDefaults(onSynced: (Boolean) -> Unit = {}) {
         val defaults = WindowOptions.DEFAULT
         applyOptions(
             options.copy(
                 portrait = defaults.portrait,
                 landscape = defaults.landscape,
                 miniature = defaults.miniature,
-                manualRotation = defaults.manualRotation,
                 limit = defaults.limit,
+                alwaysShowRotate = defaults.alwaysShowRotate,
             )
         )
         sp.edit {
             remove(PrefKeys.PORTRAIT_WIDTH_PCT)
             remove(PrefKeys.LANDSCAPE_WIDTH_PCT)
             remove(PrefKeys.MINI_SCALE_PCT)
-            remove(PrefKeys.LOCK_ROTATION)
             remove(PrefKeys.WINDOW_LIMIT)
+            remove(PrefKeys.ALWAYS_SHOW_ROTATE)
+            remove(PrefKeys.SIDEBAR_OFFSET_PORTRAIT)
+            remove(PrefKeys.SIDEBAR_OFFSET_LANDSCAPE)
         }
-        WindowClient.resetWindowPreferences()
+        WindowClient.resetWindowPreferences { result ->
+            scope.launch { onSynced(result == DispatchResult.SENT) }
+        }
     }
 
     fun resetFrameRateDefaults() {
@@ -294,14 +330,6 @@ class MiniWindowState(context: Context) {
             putInt(PrefKeys.UNFOCUSED_WINDOW_FPS, normalized.unfocusedFps)
             putInt(PrefKeys.MINI_WINDOW_FPS, normalized.miniFps)
         }
-    }
-
-    fun resetOverlayPositions() {
-        sp.edit {
-            putInt(PrefKeys.SIDEBAR_OFFSET_PORTRAIT, 0)
-            putInt(PrefKeys.SIDEBAR_OFFSET_LANDSCAPE, 0)
-        }
-        WindowClient.resetWindowPreferences()
     }
 
     fun updateSidebarEnabled(value: Boolean) {
@@ -342,11 +370,73 @@ class MiniWindowState(context: Context) {
         sp.edit { putBoolean(PrefKeys.LIVE_BLUR, value) }
     }
 
+    fun updateThemeMode(mode: AppThemeMode) {
+        if (mode == themeMode) return
+        themeMode = mode
+        sp.edit { putInt(PrefKeys.THEME_MODE, mode.prefValue) }
+    }
+
     fun updateAppLanguage(language: AppLanguage) {
         if (language == appLanguage) return
-        appLanguage = language
+        selectedLanguage = language
         AppLocale.apply(appContext, language)
         MiniWindowApplication.instance.syncConfigToService()
+    }
+
+    fun updateAutoCheckUpdate(enabled: Boolean) {
+        autoCheckUpdate = enabled
+        sp.edit { putBoolean(PrefKeys.AUTO_CHECK_UPDATE, enabled) }
+        if (enabled && privacyAccepted) {
+            AppUpdateManager.checkForUpdates(manual = false, force = true)
+        }
+    }
+
+    fun updateAutoDownloadUpdate(enabled: Boolean) {
+        autoDownloadUpdate = enabled
+        sp.edit { putBoolean(PrefKeys.AUTO_DOWNLOAD_UPDATE, enabled) }
+        if (enabled && autoCheckUpdate) {
+            AppUpdateManager.onAutoDownloadEnabled()
+        }
+    }
+
+    fun checkForUpdatesOnOpen() {
+        if (privacyAccepted && autoCheckUpdate) {
+            AppUpdateManager.checkForUpdates(manual = false)
+        }
+    }
+
+    fun checkForUpdatesManually() {
+        AppUpdateManager.checkForUpdates(manual = true, force = true)
+    }
+
+    fun downloadAvailableUpdate() {
+        val candidate = when (val current = updateState) {
+            is UpdateUiState.Available -> current.release
+            is UpdateUiState.Failed -> current.release
+            else -> null
+        } ?: return
+        AppUpdateManager.startDownload(candidate)
+    }
+
+    fun cancelUpdateDownload() {
+        AppUpdateManager.cancelDownload()
+    }
+
+    fun dismissInstallPrompt() {
+        installPromptRelease = null
+        AppUpdateManager.dismissInstallPrompt()
+    }
+
+    internal fun installDownloadedUpdate(context: Context, onResult: (InstallLaunchResult) -> Unit) {
+        if (installingUpdate) return
+        scope.launch {
+            installingUpdate = true
+            try {
+                onResult(AppUpdateManager.installUpdate(context))
+            } finally {
+                installingUpdate = false
+            }
+        }
     }
 
     companion object {
@@ -367,8 +457,11 @@ fun rememberMiniWindowState(): MiniWindowState {
 
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                state.refreshStatus()
+            when (event) {
+                Lifecycle.Event.ON_START -> state.checkForUpdatesOnOpen()
+                // Also delivered on first composition when the activity is already resumed.
+                Lifecycle.Event.ON_RESUME -> state.refreshStatus()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

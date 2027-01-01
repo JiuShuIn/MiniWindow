@@ -4,6 +4,16 @@
 
 This page highlights formal releases. For technical code changes per release, see the [Changelog](build-log.en.md).
 
+## V1.2.0
+
+Happy New Year! This is our first release of 2027! This release adds automatic in-app updates, dark mode switching, and smart rotate-button visibility, along with preserved notification actions, adaptive sidebar layout, and improved swipe-up handoff stability. Updating is strongly recommended so you can quickly receive future updates directly inside the app. Because this release updates the system kernel, save your work and reboot after upgrading from V1.1.0.
+
+- **In-app updates & verification**: Added an official website link, **Auto-check for updates**, and optional **Auto-download in background** under **About**; checks the website download page and GitHub Releases, with support for canceling downloads, retrying, and cleaning up local cache.
+- **Dark mode**: Added **Dark mode** under **Appearance** with **Follow system**, **Dark**, and **Light** options, synced with system status and navigation bar appearance.
+- **Smart rotate button & simplified layout settings**: Replaced **Lock window orientation** and the standalone position/size reset with **Always show rotate button**—Rotate is hidden in the top menu for fixed-orientation apps by default and shown for all apps when enabled. The unified **Reset defaults** button restores the window limit, ratios, rotate button setting, and saved positions together.
+- **Notification bridge improvements**: Forwarded notifications preserve original action buttons (such as quick reply) alongside **Open in window**. Enabling **Open notifications in window** checks notification permission, notification access, and the **Window app notifications** channel, guiding you to system settings if anything is disabled.
+- **Sidebar, swipe handoff & frame-rate optimizations**.
+
 ## V1.1.0
 
 This release introduces per-state frame rate control, Chinese/English bilingual support, a redesigned UI with progressive blur, and major improvements to orientation and fullscreen transitions. Because this release updates the system kernel, save your work and reboot after upgrading from V1.0.0.

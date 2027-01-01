@@ -79,16 +79,12 @@
     <string name="layout_landscape_ratio">Landscape width ratio</string>
     <string name="layout_mini_ratio">Mini window ratio</string>
     <string name="layout_group_behavior">Behavior</string>
-    <string name="layout_lock_rotation">Lock window orientation</string>
-    <string name="layout_lock_rotation_subtitle">Ignore app orientation requests; still rotatable from menu</string>
-    <string name="layout_reset_overlay">Reset position &amp; size</string>
-    <string name="layout_reset_overlay_summary">Clear saved widths, cascade order and sidebar position</string>
-    <string name="layout_reset_overlay_message">Clear saved default window width, cascade order and sidebar vertical offset.</string>
-    <string name="layout_reset_overlay_confirm">Reset</string>
-    <string name="layout_reset_overlay_done">Position and size reset</string>
+    <string name="layout_always_show_rotate">Always show rotate button</string>
+    <string name="layout_always_show_rotate_subtitle">Show menu rotation for fixed-orientation apps too</string>
     <string name="layout_reset_defaults_title">Reset default layout</string>
-    <string name="layout_reset_defaults_message">Restore window limit, size ratios, orientation lock and saved positions to defaults.</string>
+    <string name="layout_reset_defaults_message">Restore window limit, size ratios, rotate button setting and saved positions to defaults.</string>
     <string name="layout_reset_defaults_done">Layout defaults restored</string>
+    <string name="layout_reset_local_only">Layout saved locally. The window service did not receive the reset.</string>
 
     <!-- Frame rate settings screen -->
     <string name="fps_title">Frame rate &amp; performance</string>
@@ -135,6 +131,8 @@
     <string name="notify_need_listener_title">Notification access needed</string>
     <string name="notify_need_listener_message">Grant notification access to add open-in-window actions for selected apps.</string>
     <string name="notify_enabled_toast">Notification handoff enabled</string>
+    <string name="notify_post_title">Allow notifications</string>
+    <string name="notify_post_message">Enable notifications for MiniWindow and its window app notification channel, then turn on notification handoff again.</string>
     <string name="notify_target_apps">Notification apps</string>
 
     <!-- Appearance screen -->
@@ -150,6 +148,13 @@
     <string name="appearance_group_app">App interface</string>
     <string name="appearance_live_blur">Live progressive blur</string>
     <string name="appearance_live_blur_subtitle">Use smooth gradients on bars when disabled</string>
+    <string name="appearance_theme">Dark mode</string>
+    <string name="appearance_theme_system">Follow system</string>
+    <string name="appearance_theme_system_summary">Match Android system dark mode</string>
+    <string name="appearance_theme_dark">Dark</string>
+    <string name="appearance_theme_dark_summary">Always use dark theme</string>
+    <string name="appearance_theme_light">Light</string>
+    <string name="appearance_theme_light_summary">Always use light theme</string>
     <string name="appearance_language">Language</string>
     <string name="appearance_language_system">Follow system</string>
     <string name="appearance_language_system_summary">Match Android system or per-app language</string>
@@ -211,14 +216,41 @@
 
     <!-- About screen -->
     <string name="about_title">About</string>
-    <string name="about_tagline">Built on Android 16, bringing multi-tasking freeform windows to stock and near-stock Android.</string>
+    <string name="about_website">Official website</string>
     <string name="about_developer">Developer</string>
     <string name="about_repository">Source repository</string>
+    <string name="about_group_version">Version</string>
+    <string name="about_app_version">App version</string>
     <string name="about_running_kernel">Running kernel</string>
     <string name="about_kernel_disconnected">Offline</string>
     <string name="about_kernel_unknown">Unknown</string>
     <string name="about_kernel_matched">MiniWindow Core · %1$d</string>
     <string name="about_kernel_pending_reboot">Build %1$d → %2$d · Reboot</string>
+    <string name="about_auto_check_update">Auto-check for updates</string>
+    <string name="about_auto_check_update_subtitle">Check the website download page when opening settings</string>
+    <string name="about_auto_download_update">Auto-download in background</string>
+    <string name="about_auto_download_update_subtitle">Download the latest APK automatically when found</string>
+    <string name="about_check_update">Check for updates</string>
+    <string name="about_checking_update">Checking…</string>
+    <string name="about_update_up_to_date">Up to date (%1$s)</string>
+    <string name="about_update_available">New version available: %1$s</string>
+    <string name="about_download_update">Download update</string>
+    <string name="about_downloading_update">Downloading %1$s (%2$s)</string>
+    <string name="about_cancel_download">Cancel download</string>
+    <string name="about_update_ready">Update %1$s is ready to install</string>
+    <string name="about_install_update">Install update</string>
+    <string name="about_retry_download">Retry download</string>
+    <string name="about_update_error_check">Failed to check for updates</string>
+    <string name="about_update_error_no_apk">No APK download link found for this release</string>
+    <string name="about_update_error_download">Update download failed</string>
+    <string name="about_update_error_invalid_apk">Downloaded APK failed verification</string>
+    <string name="about_update_install_permission">Allow installing unknown apps, then tap Install update</string>
+    <string name="about_update_file_missing">Cached update package is missing or invalid; download again</string>
+    <string name="about_update_install_failed">Unable to start the installer</string>
+    <string name="about_update_prompt_title">Update ready</string>
+    <string name="about_update_prompt_body">MiniWindow %1$s has been downloaded in the background. Install it now?</string>
+    <string name="about_update_prompt_later">Later</string>
+    <string name="about_update_prompt_install">Install now</string>
     <string name="about_group_licenses">Open source &amp; licenses</string>
     <string name="about_license_notice">Open-source notices</string>
     <string name="about_license_notice_summary">Project license, attribution and copyright details</string>

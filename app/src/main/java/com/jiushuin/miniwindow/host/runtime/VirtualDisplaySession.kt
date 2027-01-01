@@ -88,14 +88,20 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
         }
     }
 
-    // Preserve the active primary rate on ordinary windows. Only inspect all
-    // modes when a custom setting would raise a low, idle refresh rate.
+    // VirtualDisplay has no live mode setter. Reserve the same-resolution ceiling
+    // once, so a 60 Hz idle mode at creation does not pin a later 120 Hz gesture.
+    // The compositor chooses the actual cadence. Never rebuild a live display.
     private fun requestedRate(screens: DisplayManager, minimum: Float): Float {
-        if (context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) return 0f
         val primary = screens.getDisplay(Display.DEFAULT_DISPLAY) ?: return 0f
-        val current = primary.mode.refreshRate
-        if (minimum <= current) return current
-        return maxOf(current, minOf(minimum, primary.supportedModes.maxOfOrNull { it.refreshRate } ?: current))
+        val mode = primary.mode
+        if (context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) return 0f
+        var ceiling = mode.refreshRate
+        for (candidate in primary.supportedModes) {
+            if (candidate.physicalWidth == mode.physicalWidth && candidate.physicalHeight == mode.physicalHeight) {
+                ceiling = maxOf(ceiling, candidate.refreshRate)
+            }
+        }
+        return if (minimum > 0f) minimum.coerceIn(mode.refreshRate, ceiling) else ceiling
     }
 
     fun resize(width: Int, height: Int, density: Int) {

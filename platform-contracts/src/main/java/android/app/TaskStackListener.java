@@ -2,6 +2,7 @@
 package android.app;
 
 public abstract class TaskStackListener {
+    public abstract void onTaskStackChanged();
     public abstract void onTaskDisplayChanged(int task, int target);
     public abstract void onTaskRemovalStarted(ActivityManager.RunningTaskInfo snapshot);
     public abstract void onTaskMovedToFront(ActivityManager.RunningTaskInfo snapshot);

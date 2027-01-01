@@ -64,6 +64,17 @@ internal fun UserHandle.profileId(): Int {
 /** The user's setting is a physical screen side. It must not flip with the text direction. */
 internal fun physicalEdge(right: Boolean) = if (right) Gravity.RIGHT else Gravity.LEFT
 
+enum class AppThemeMode(val prefValue: Int) {
+    SYSTEM(0),
+    DARK(1),
+    LIGHT(2);
+
+    companion object {
+        fun fromPref(value: Int): AppThemeMode =
+            entries.firstOrNull { it.prefValue == value } ?: SYSTEM
+    }
+}
+
 enum class AppLanguage(val tag: String) {
     SYSTEM(""),
     ZH_CN("zh-CN"),

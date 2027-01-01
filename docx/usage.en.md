@@ -95,8 +95,8 @@ On other launchers, use the [Quick Settings Tile](#tile) or the [Sidebar](#sideb
 ## Notification Bridge
 
 1. In **Services & permissions**, grant **Notification access** and allow MiniWindow to post notifications in system settings.
-2. Open **Shortcuts & notifications**, enable **Open notifications in window**, and select target apps under **Notification apps**. Make sure the **Window app notifications** channel is enabled in system settings.
-3. When a new notification arrives, tap **Open in window** to launch that app's entry screen. To jump directly to the notification's destination screen, tap the notification body instead.
+2. Open **Shortcuts & notifications** and enable **Open notifications in window** (the app automatically checks notification permission, notification access, and the **Window app notifications** channel, and guides you to system settings if anything is disabled), then select target apps under **Notification apps**.
+3. When a new notification arrives, the forwarded notification preserves the original notification's action buttons (such as quick reply) alongside **Open in window**. Tap **Open in window** to launch that app's entry screen, or tap the notification body to jump to the original destination screen.
 
 Only dismissible standard notifications that launch an activity are handled (group summaries are skipped). For a cloned app sharing a package name, only one profile (main or clone) can be selected for notification bridging at a time.
 
@@ -132,7 +132,7 @@ Only dismissible standard notifications that launch an activity are handled (gro
 
 ### Top Menu & Rotation
 
-Tap the 3-dot pill at the top of a window. From left to right, the menu actions are **Fullscreen**, **Mini**, **Close**, and **Rotate**. Tap the circular-arrow Rotate button on the far right to toggle the window's orientation independently while keeping your phone in portrait.
+Tap the 3-dot pill at the top of a window. From left to right, the menu actions are **Fullscreen**, **Mini**, **Close**, and **Rotate**. Tap the circular-arrow Rotate button on the far right to toggle the window's orientation independently while keeping your phone in portrait. By default, Rotate is hidden for fixed-orientation apps; enable **Always show rotate button** under **Window & layout** to show it for all apps.
 
 <table>
   <tr>
@@ -209,11 +209,12 @@ Tap the edge handle to open the docked list and choose an action as marked in th
 
 ## Window Settings
 
-Common tuning options are grouped into three pages accessible from the home screen:
+Common tuning options are grouped into settings pages accessible from the home screen:
 
-- **Window & layout** — Adjust the maximum concurrent window count (oldest unused window returns to background when exceeded), portrait/landscape/mini scale ratios, rotation lock, position/size reset, and **Reset defaults** button.
+- **Window & layout** — Adjust the maximum concurrent window count (oldest unused window returns to background when exceeded), portrait/landscape/mini scale ratios, and **Always show rotate button** (hidden for fixed-orientation apps by default), plus a unified **Reset defaults** button at the bottom to restore the window limit, ratios, rotate button setting, and saved positions.
 - **Frame rate & performance** — Pick one of three presets (**Smooth**, **Balanced**, **Battery**), or tap/slide per-state frame rate caps for focused, unfocused, and mini windows (set back to **Auto** to follow the system refresh rate). Tap a value pill to reveal a fine-tuning slider. Apps visible on the main display are never throttled, and caps clear automatically when expanded fullscreen or closed.
-- **Appearance** — Configure custom window DPI, backdrop dimming intensity, the real-time progressive blur toggle, and the in-app **Language** setting (**Follow system** / **简体中文** / **English**).
+- **Appearance** — Configure custom window DPI, backdrop dimming intensity, the real-time progressive blur toggle, **Dark mode** (**Follow system** / **Dark** / **Light**), and the in-app **Language** setting (**Follow system** / **简体中文** / **English**).
+- **About** — Access the official website and source repository, check the app version and **Running kernel** status, view offline open-source notices, and use in-app updates (optional **Auto-check for updates** and **Auto-download in background**, launching the installer after APK verification; an update indicator dot appears on **About** on the home screen when a new version is found).
 
 <table>
   <tr>
@@ -227,7 +228,7 @@ Common tuning options are grouped into three pages accessible from the home scre
     </td>
     <td align="center" width="33%">
       <img src="media/en/README/README009.png" width="100%" alt="Appearance settings"><br>
-      <sub><b>Appearance</b> · Custom DPI, dim, live blur, and language</sub>
+      <sub><b>Appearance</b> · Custom DPI, dim, live blur, dark mode, and language</sub>
     </td>
   </tr>
 </table>

@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.stopScroll
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -157,6 +159,7 @@ fun BlurHomeRow(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     iconTint: Color = MaterialTheme.colorScheme.primary,
+    showBadgeDot: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -168,7 +171,19 @@ fun BlurHomeRow(
             .padding(start = BlurLayout.rowInset, end = 16.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BlurIconBadge(icon = icon, tint = iconTint)
+        Box(modifier = Modifier.size(36.dp)) {
+            BlurIconBadge(icon = icon, tint = iconTint)
+            if (showBadgeDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(9.dp)
+                        .background(BlurColors.semantic.danger, CircleShape)
+                        .border(1.5.dp, BlurColors.surfaces.card, CircleShape)
+                )
+            }
+        }
         Spacer(Modifier.width(16.dp))
         Text(
             text = title,

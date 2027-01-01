@@ -18,6 +18,7 @@ import com.jiushuin.miniwindow.ipc.WindowOpenRequest
 import com.jiushuin.miniwindow.ipc.launchableComponent
 import com.jiushuin.miniwindow.ipc.IWindowHost
 import com.jiushuin.miniwindow.ipc.IWindowPresence
+import com.jiushuin.miniwindow.ipc.ISwipePreviewCallback
 import com.jiushuin.miniwindow.data.AppSelectionDatabase
 import com.jiushuin.miniwindow.feature.sidebar.LetterIndex
 import com.jiushuin.miniwindow.platform.profileId
@@ -113,20 +114,20 @@ class DeviceSmokeTest {
             assertEquals(WindowOptions.DEFAULT, prefs.windowOptions())
             prefs.edit().putInt(PrefKeys.WINDOW_DPI, 108)
                 .putInt(PrefKeys.WINDOW_LIMIT, 90).putInt(PrefKeys.MINI_SCALE_PCT, 11)
-                .putBoolean(PrefKeys.LOCK_ROTATION, true)
                 .putInt(PrefKeys.FOCUSED_WINDOW_FPS, 240)
                 .putInt(PrefKeys.UNFOCUSED_WINDOW_FPS, 5)
                 .putInt(PrefKeys.MINI_WINDOW_FPS, -1)
+                .putBoolean(PrefKeys.ALWAYS_SHOW_ROTATE, true)
                 .apply()
             assertEquals(
                 WindowOptions(
                     dpi = 160,
                     limit = 32,
                     miniature = 14,
-                    manualRotation = true,
                     focusedFps = 144,
                     unfocusedFps = 10,
                     miniFps = 0,
+                    alwaysShowRotate = true,
                 ),
                 prefs.windowOptions(),
             )
@@ -158,12 +159,12 @@ class DeviceSmokeTest {
             override fun createWindow(
                 app: ComponentName?, profile: Int, task: Int,
                 density: Int, portrait: Int, landscape: Int, miniature: Int, dim: Int,
-                manual: Boolean, x: Int, y: Int
+                reserved: Boolean, x: Int, y: Int
             ) { calls.add("createWindow($x,$y)") }
             override fun createMiniWindow(
                 app: ComponentName?, profile: Int, task: Int,
                 density: Int, portrait: Int, landscape: Int, miniature: Int, dim: Int,
-                manual: Boolean
+                reserved: Boolean
             ) { calls.add("createMiniWindow") }
             override fun destroyWindow(display: Int) { calls.add("destroyWindow") }
             override fun destroyAllWindows() { calls.add("destroyAllWindows") }
@@ -180,13 +181,14 @@ class DeviceSmokeTest {
             ) { calls.add("commitSwipeWindow") }
             override fun cancelSwipeWindow(task: Int) { calls.add("cancelSwipeWindow") }
             override fun getSwipeTargetWidthPx(wide: Boolean) = 0
+            override fun getSwipeConfiguration(widths: IntArray?) = ""
             override fun shouldInterceptSystemBack() = false
             override fun interceptSystemBack() = false
             override fun onDisplay0TouchDown(x: Float, y: Float) { calls.add("onDisplay0TouchDown") }
             override fun collapseStatusBarPanel() { calls.add("collapseStatusBarPanel") }
             override fun updateConfig(
                 density: Int, portrait: Int, landscape: Int,
-                miniature: Int, dim: Int, manual: Boolean, limit: Int
+                miniature: Int, dim: Int, reserved: Boolean, limit: Int
             ) { calls.add("updateConfig") }
             override fun resetWindowPreferences() { calls.add("resetWindowPreferences") }
             override fun isServiceReady(): Boolean {
@@ -201,6 +203,9 @@ class DeviceSmokeTest {
             override fun revealSwipeWindow(
                 task: Int, left: Int, top: Int, width: Int, height: Int
             ) = false
+            override fun revealSwipePreview(
+                task: Int, left: Int, top: Int, width: Int, height: Int, callback: ISwipePreviewCallback?
+            ) { callback?.onPreviewSubmitted() }
             override fun updateFrameRateConfig(
                 focusedFps: Int, unfocusedFps: Int, miniFps: Int
             ) { calls.add("updateFrameRateConfig($focusedFps,$unfocusedFps,$miniFps)") }
@@ -208,6 +213,9 @@ class DeviceSmokeTest {
                 calls.add("updateAppLanguage(${languageTag.orEmpty()})")
             }
             override fun getAppLanguage() = ""
+            override fun updateAlwaysShowRotate(alwaysShow: Boolean) {
+                calls.add("updateAlwaysShowRotate($alwaysShow)")
+            }
         }
         val done = CountDownLatch(6)
         val callback: (DispatchResult) -> Unit = { results.add(it); done.countDown() }
@@ -227,6 +235,7 @@ class DeviceSmokeTest {
             DispatchResult.SENT, DispatchResult.INVALID_TARGET, DispatchResult.SENT), results.toList())
         assertEquals(
             listOf("isServiceReady", "updateConfig", "updateFrameRateConfig(0,0,0)",
+                "updateAlwaysShowRotate(false)",
                 "updateAppLanguage()",
                 "createWindow(12,23)", "createMiniWindow",
                 "launchFromSwipeGesture", "createWindow(-1,-1)", "resetWindowPreferences"),

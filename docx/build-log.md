@@ -4,6 +4,25 @@
 
 按版本记录内核与应用端的代码变更、接口调整与测试补充。正式版本面向用户的更新说明见[应用升级日志](changelog.md)。
 
+## V1.2.0 · Build 95（内核 90）
+
+相对 V1.1.0（`9b896f6`，tag `V1.1.0`）的完整技术变更汇总。
+
+### 内核与系统运行时（Kernel 90）
+
+- **版本递增**：`app/build.gradle.kts` 将 `miniWindowKernelBuild` 从 `86` 递增至 `90`。
+- **AIDL 与进程间状态扩展**：[IWindowHost.aidl](../app/src/main/aidl/com/jiushuin/miniwindow/ipc/IWindowHost.aidl) 将原 `manual` 参数位重命名为 `boolean reserved` 保持 ABI 兼容，并在末尾追加 `updateAlwaysShowRotate(boolean alwaysShow)`、`revealSwipePreview(task, left, top, width, height, ISwipePreviewCallback)` 与 `getSwipeConfiguration(out int[] widths)`；新增单向回调接口 [ISwipePreviewCallback.aidl](../app/src/main/aidl/com/jiushuin/miniwindow/ipc/ISwipePreviewCallback.aidl)；更新 [IWindowPresence.aidl](../app/src/main/aidl/com/jiushuin/miniwindow/ipc/IWindowPresence.aidl) 语义，奇数修订号对应窗口焦点或收纳选择器开启时的主屏输入转发需求。
+- **旋转按钮策略与模块拆分**：`WindowOptions.kt` 移除 `manualRotation` 并新增 `alwaysShowRotate`（默认 `false`），默认依据任务固定方向状态隐藏顶部菜单旋转按钮；将原 `LauncherSwipeHook.kt` 拆出 `LauncherSwipeAnimation.kt`（内核 ≥ 89 使用异步 `ISwipePreviewCallback`，旧内核回退同步 `revealSwipeWindow`），将 `SystemTaskController.kt` 拆出 `SystemTaskQuery.kt`，将 `WindowScene.kt` / `WindowControls.kt` 拆出 `WindowLayout.kt` 与 `WindowPreview.kt`（`SnapshotBridgeView`）；`SwipeHandoff.kt` 的 `HandoffKey` 纳入 `wide` 横竖屏标记。
+- **帧率释放、生产端节拍与时钟对齐**：`TaskStackListener.java` 补充 `onTaskStackChanged()`；`FrameRatePolicy.kt` 新增 `producerFps(role, paused)`、`primaryCandidates(...)` 与 `FrameRateOverrides.releaseForForeground(...)`；`FrameRateController.kt` 合并任务栈回调并在 `onTaskOutsideWindows` 时快速释放主屏前台应用覆写；`WindowSurfaceTexture.kt` 统一采用 `System.nanoTime()` 单调时钟对齐 `Choreographer` 帧时间戳并改进暂停/恢复解绑。
+- **核心与真机测试**：新增 `RotationPolicyTest`，扩展 `FrameRatePolicyTest`、`SwipeArbiterTest`、`WindowRegistryTest`、`FrameRateControlTest`、`WindowSurfaceTextureTest` 与 `DeviceSmokeTest`。
+
+### 应用端与界面（Build 95）
+
+- **版本与权限**：`app/build.gradle.kts` 将 `miniWindowVersion` 递增至 `1.2.0`、`miniWindowBuild` 递增至 `95`；`AndroidManifest.xml` 新增可选 `INTERNET` 与 `REQUEST_INSTALL_PACKAGES` 权限，并注册 `androidx.core.content.FileProvider`（`${applicationId}.update.fileprovider`、`@xml/update_file_paths`）。
+- **应用内更新子系统**：新增 `app/src/main/java/com/jiushuin/miniwindow/update/`（`AppUpdateManager.kt`、`UpdateParser.kt`），支持从官网下载页（`miniwindow.jiushuin.com/download/`）与 GitHub Releases API 双源检查更新、HTTPS 域名白名单校验（`miniwindow.jiushuin.com`、`github.com`、`api.github.com`、`*.githubusercontent.com`）、下载前后的包名/版本/`GET_SIGNING_CERTIFICATES` 签名与轮换链校验、取消/重试下载与本地缓存清理；`AboutScreen` 新增官网入口与「版本」分组（应用版本、运行内核、自动检查/后台下载更新与操作状态）；`HomeScreen`「关于」入口增加更新提示圆点；`MiniWindowApp` 在后台自动下载完成后弹出安装确认对话框；补充 `AppUpdateTest` 与真机测试 `AppUpdateDeviceTest`。
+- **深色模式与布局设置简化**：`PlatformUtils.kt` 新增 `AppThemeMode`（`SYSTEM` / `DARK` / `LIGHT`），`AppearanceScreen`、`MainActivity`、`MiniWindowApp`、`BlurScaffold` 与 `BlurMaterials` 适配深色模式并同步状态栏/导航栏外观；`WindowLayoutScreen` 移除「锁定小窗方向」与独立「重置位置与大小」，改为「始终显示旋转按钮」与统一底部的「恢复默认」（窗口服务离线时提示仅恢复本地设置）。
+- **通知小窗与侧边栏改进**：`NotificationBridgeService` 保留原通知 `actions`（快捷回复、语义操作与锁屏验证）并与「小窗打开」并存；`SidebarNotificationScreen` 在启用通知小窗时检查通知开关、「小窗应用通知」渠道（`IMPORTANCE_NONE`）及通知使用权并引导至系统设置；`SidebarController` 在屏幕宽高或 `densityDpi` 变化时重建侧边栏布局。
+
 ## V1.1.0 · Build 90（内核 86）
 
 相对 V1.0.0（`d225fef`，tag `v1.0.0`）的完整技术变更汇总。

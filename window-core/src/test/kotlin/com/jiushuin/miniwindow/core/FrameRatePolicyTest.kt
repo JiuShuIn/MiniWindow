@@ -6,6 +6,58 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FrameRatePolicyTest {
+    @Test fun onlyPausedProducersGetTheIdleRate() {
+        val custom = WindowOptions(focusedFps = 144, unfocusedFps = 90, miniFps = 24)
+        for (options in listOf(WindowOptions.DEFAULT, custom)) {
+            for (role in WindowFrameRole.entries) {
+                assertEquals(options.targetFps(role), options.producerFps(role, paused = false))
+                val idle = if (role == WindowFrameRole.BYPASS) 0 else 10
+                assertEquals(idle, options.producerFps(role, paused = true))
+            }
+        }
+        assertEquals(24, custom.producerFps(WindowFrameRole.HIDDEN, paused = false))
+        assertEquals(0, WindowOptions.DEFAULT.producerFps(WindowFrameRole.FOCUSED, paused = false))
+    }
+
+    @Test fun hiddenUidNeverCapsVisibleSiblingsAndIsClearedWhenRestored() {
+        val options = WindowOptions.DEFAULT
+        val idle = options.producerFps(WindowFrameRole.HIDDEN, paused = true)
+        val visible = options.producerFps(WindowFrameRole.MINI, paused = false)
+        val windows = mapOf(0 to setOf(10101), 4 to setOf(10101, 10102, 10103, 10104),
+            5 to setOf(10102), 6 to setOf(10103))
+        val targets = mapOf(4 to idle, 5 to visible, 6 to 120)
+        val background = FrameRateAggregator.forDisplays(targets, windows, 0)
+        assertEquals(mapOf(10103 to 120, 10104 to 10), background)
+        val restored = FrameRateAggregator.forDisplays(targets + (4 to visible), windows, 0)
+        assertEquals(listOf(10103 to 0, 10104 to 0), FrameRateAggregator.diff(background, restored))
+        assertTrue(FrameRateAggregator.forDisplays(targets, null, 0).isEmpty())
+    }
+
+    @Test
+    fun primaryLookupSkipsAllUidsSharedWithAnUnrestrictedDisplay() {
+        val managed = mapOf(6 to setOf(10001, 10002), 7 to setOf(10002, 10003), 8 to setOf(10004))
+        val pending = FrameRateAggregator.primaryCandidates(managed, listOf(7))
+        assertEquals(setOf(10001, 10004), pending)
+        pending.remove(10001)
+        assertEquals(setOf(10001, 10002), managed[6])
+        assertTrue(FrameRateAggregator.primaryCandidates(managed, listOf(6, 7, 8)).isEmpty())
+    }
+
+    @Test
+    fun filteredPrimarySnapshotPreservesLimitsAndBypassForEveryWindowRole() {
+        val managed = mapOf(4 to setOf(10001, 10002), 5 to setOf(10002, 10003))
+        val primary = setOf(10001, 10002, 10004)
+        for (a in listOf(0, 10, 120)) for (b in listOf(0, 20, 144)) {
+            val targets = mapOf(4 to a, 5 to b)
+            val unrestricted = targets.filterValues { it == 0 }.keys.toList()
+            val candidates = FrameRateAggregator.primaryCandidates(managed, unrestricted)
+            val all = FrameRateAggregator.planForDisplays(targets, managed + (0 to primary), 0)
+            val filtered = FrameRateAggregator.planForDisplays(targets, managed + (0 to primary.intersect(candidates)), 0)
+            assertEquals(all.limits, filtered.limits)
+            assertEquals(all.primaryBypass, filtered.primaryBypass)
+        }
+    }
+
     @Test
     fun freshBufferSizeGetsAnImmediateFirstFrameAndKeepsItsRate() {
         val clock = TextureFramePacer()
@@ -87,6 +139,53 @@ class FrameRatePolicyTest {
         assertTrue(FrameRateAggregator.forDisplays(targets, null, 0).isEmpty())
         assertTrue(FrameRateAggregator.forDisplays(targets, windows, 0).isEmpty())
         assertTrue(FrameRateAggregator.forDisplays(targets, visible - 6, 0).isEmpty())
+    }
+
+    @Test
+    fun returningMultiPackageTaskOnlyLiftsItsOwnActiveCaps() {
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val overrides = FrameRateOverrides { uid, fps -> calls.add(uid to fps) }
+        overrides.update(mapOf(10001 to 10, 10002 to 24, 10003 to 30))
+        calls.clear()
+        assertFalse(overrides.releaseForForeground(setOf(10111)))
+        assertTrue(calls.isEmpty())
+        assertTrue(overrides.releaseForForeground(setOf(10111, 10001, 10003)))
+        assertTrue(overrides.active)
+        assertFalse(overrides.releaseForForeground(setOf(10001)))
+        assertEquals(listOf(10001 to 0, 10003 to 0), calls)
+        overrides.update(mapOf(10002 to 24))
+        assertEquals(2, calls.size)
+    }
+
+    @Test
+    fun vanishedTaskLiftsCapsUntilACompleteVisibilityCheck() {
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val overrides = FrameRateOverrides { uid, fps -> calls.add(uid to fps) }
+        overrides.update(mapOf(10001 to 10, 10002 to 10))
+        assertTrue(overrides.releaseForForeground(null))
+        assertFalse(overrides.active)
+        val restored = FrameRateAggregator.forDisplays(
+            mapOf(2 to 10), mapOf(2 to setOf(10001, 10002), 0 to setOf(10002)), 0,
+        )
+        overrides.update(restored)
+        assertEquals(listOf(10001 to 10, 10002 to 10, 10001 to 0, 10002 to 0, 10001 to 10), calls)
+    }
+
+    @Test
+    fun failedForegroundClearKeepsItsRetryBudget() {
+        val calls = mutableListOf<Int>()
+        val overrides = FrameRateOverrides { _, fps ->
+            calls.add(fps)
+            fps != 0 || calls.size == 3
+        }
+        overrides.update(mapOf(10001 to 10))
+        repeat(2) { assertTrue(overrides.releaseForForeground(setOf(10001))) }
+        assertTrue(overrides.needsRetry)
+        assertEquals(listOf(10, 0), calls)
+        overrides.retryClears()
+        assertFalse(overrides.active)
+        assertFalse(overrides.needsRetry)
+        assertEquals(listOf(10, 0, 0), calls)
     }
 
     @Test

@@ -150,7 +150,7 @@ internal object WindowClient {
         return runCatching {
             if (configDirty) {
                 if (previous == null || previous.limit != options.limit || !options.sameLayoutAs(previous)) with(options) {
-                    service.updateConfig(dpi, portrait, landscape, miniature, dim, manualRotation, limit)
+                    service.updateConfig(dpi, portrait, landscape, miniature, dim, false, limit)
                 }
                 if (previous == null || !options.sameFrameRatesAs(previous)) with(options) {
                     runCatching {
@@ -158,6 +158,14 @@ internal object WindowClient {
                     }.onFailure { failure ->
                         if (current?.binder?.isBinderAlive != true) throw failure
                         Log.w("MiniWindow", "Frame rate sync unsupported by active runtime", failure)
+                    }
+                }
+                if (previous == null || previous.alwaysShowRotate != options.alwaysShowRotate) {
+                    runCatching {
+                        service.updateAlwaysShowRotate(options.alwaysShowRotate)
+                    }.onFailure { failure ->
+                        if (current?.binder?.isBinderAlive != true) throw failure
+                        Log.w("MiniWindow", "Rotate menu sync unsupported by active runtime", failure)
                     }
                 }
                 sent = options
@@ -238,11 +246,11 @@ internal object WindowClient {
                 with(settings) {
                     when {
                         mini -> remote.createMiniWindow(component, userId, taskId, dpi, portrait,
-                            landscape, miniature, dim, manualRotation)
+                            landscape, miniature, dim, false)
                         preferLandscape != null -> remote.launchFromSwipeGesture(component, userId,
                             taskId, x, y, preferLandscape)
                         else -> remote.createWindow(component, userId, taskId, dpi, portrait,
-                            landscape, miniature, dim, manualRotation, x, y)
+                            landscape, miniature, dim, false, x, y)
                     }
                 }
             }

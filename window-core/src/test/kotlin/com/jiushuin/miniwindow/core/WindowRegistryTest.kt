@@ -13,12 +13,14 @@ class WindowRegistryTest {
             assertFalse(changed.sameFrameRatesAs(defaults))
         }
         for (changed in listOf(defaults.copy(dpi = 320), defaults.copy(portrait = 70), defaults.copy(landscape = 85),
-                defaults.copy(miniature = 25), defaults.copy(dim = 35), defaults.copy(manualRotation = true))) {
+                defaults.copy(miniature = 25), defaults.copy(dim = 35))) {
             assertFalse(changed.sameLayoutAs(defaults))
             assertTrue(changed.sameFrameRatesAs(defaults))
         }
         assertTrue(defaults.copy(limit = 1).sameLayoutAs(defaults))
         assertTrue(defaults.copy(limit = 1).sameFrameRatesAs(defaults))
+        assertTrue(defaults.copy(alwaysShowRotate = true).sameLayoutAs(defaults))
+        assertTrue(defaults.copy(alwaysShowRotate = true).sameFrameRatesAs(defaults))
     }
 
     @Test fun focusAndOrderingAreIndependent() {
@@ -138,8 +140,8 @@ class WindowRegistryTest {
     }
 
     @Test fun invalidSettingsAreNormalizedTogether() {
-        val bad = WindowOptions(99,200,-1,100,180,true,-1).normalized()
-        assertEquals(WindowOptions(0,90,40,45,100,true,0), bad)
+        val bad = WindowOptions(99, 200, -1, 100, 180, -1).normalized()
+        assertEquals(WindowOptions(0, 90, 40, 45, 100, 0), bad)
         assertEquals(160, WindowOptions(dpi = 120).normalized().dpi)
         assertEquals(560, WindowOptions(dpi = 800).normalized().dpi)
         assertEquals(32, WindowOptions(limit = 200).normalized().limit)
@@ -152,6 +154,17 @@ class WindowRegistryTest {
         repeat(1000) { assertNull(source.publish(true)) }
         assertEquals(2L, source.publish(false))
         assertFalse(source.active)
+    }
+
+    @Test fun miniWindowsNeedNoPrimaryInputUntilFocusOrPickerReturns() {
+        val source = WindowPresence()
+        assertNull(source.publishInputDemand(focused = false, pickerShowing = false))
+        assertEquals(1L, source.publishInputDemand(focused = true, pickerShowing = false))
+        assertEquals(2L, source.publishInputDemand(focused = false, pickerShowing = false))
+        assertEquals(3L, source.publishInputDemand(focused = false, pickerShowing = true))
+        assertNull(source.publishInputDemand(focused = true, pickerShowing = true))
+        assertNull(source.publishInputDemand(focused = true, pickerShowing = false))
+        assertEquals(4L, source.publishInputDemand(focused = false, pickerShowing = false))
     }
 
     @Test fun asynchronousUpdateBeatsOlderRegistrationReply() {

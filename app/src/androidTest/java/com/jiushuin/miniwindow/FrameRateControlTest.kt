@@ -31,6 +31,43 @@ class FrameRateControlTest {
     private val app get() = runner.targetContext
 
     @Test
+    fun pauseBeforePresentationReplaysOnlyTheQueuedBufferAndHonorsListenerRemoval() {
+        assumeTrue(app.packageName.endsWith(".verification"))
+        val texture = WindowSurfaceTexture(32, 32)
+        val source = Surface(texture)
+        val first = CountDownLatch(1)
+        val deliveries = AtomicInteger()
+        try {
+            runner.runOnMainSync {
+                texture.setOnFrameAvailableListener({
+                    deliveries.incrementAndGet()
+                    first.countDown()
+                }, Handler(Looper.getMainLooper()))
+                val canvas = source.lockCanvas(null)
+                canvas.drawColor(Color.GREEN)
+                source.unlockCanvasAndPost(canvas)
+            }
+            assertTrue(first.await(2, TimeUnit.SECONDS))
+            runner.runOnMainSync {
+                // No TextureView draw has consumed this notification yet.
+                texture.setPresentationPaused(true)
+                texture.setPresentationPaused(false)
+                texture.setPresentationPaused(false)
+                assertEquals(2, deliveries.get())
+                texture.setPresentationPaused(true)
+                texture.setOnFrameAvailableListener(null, null)
+                texture.setPresentationPaused(false)
+                assertEquals(2, deliveries.get())
+            }
+        } finally {
+            runner.runOnMainSync {
+                source.release()
+                texture.release()
+            }
+        }
+    }
+
+    @Test
     fun windowTextureThrottlesBurstsDeliversTrailingFrameAndUnthrottlesImmediately() {
         assumeTrue(app.packageName.endsWith(".verification"))
         val manager = app.getSystemService(DisplayManager::class.java)

@@ -31,6 +31,10 @@ internal object HiddenDockController {
     private var hiddenDockOnRight: Boolean = true
     private var hiddenDockY: Int = 0
     @Volatile private var hiddenPickerView: HiddenAppPickerView? = null
+        set(value) {
+            field = value
+            WindowHostBinder.inputRoutingChanged()
+        }
 
     private fun screenHeight() =
         runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.bounds.height() }
@@ -340,6 +344,9 @@ internal object HiddenDockController {
             dismissHiddenPicker(immediate = true)
             val view = hiddenDockView ?: return@runOnMainThread
             val lp = hiddenDockLp ?: return@runOnMainThread
+            val (width, height) = dockDimensions()
+            lp.width = width
+            lp.height = height
             hiddenDockY = hiddenDockY.coerceIn(verticalRange(lp.height))
             lp.gravity = physicalEdge(hiddenDockOnRight) or Gravity.CENTER_VERTICAL
             lp.x = 0

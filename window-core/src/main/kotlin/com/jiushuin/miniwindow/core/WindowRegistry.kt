@@ -106,13 +106,16 @@ class WindowRegistry<W : Any> {
 }
 
 /**
- * Only changes from empty to nonempty and back cross the process boundary.
+ * Only changes to primary input demand cross the process boundary.
  * The parity and ordering of a single counter encode both state and freshness.
  */
 class WindowPresence {
     @Volatile var revision = 0L
         private set
     val active get() = revision and 1L != 0L
+
+    fun publishInputDemand(focused: Boolean, pickerShowing: Boolean): Long? =
+        publish(focused || pickerShowing)
 
     @Synchronized fun publish(nonempty: Boolean): Long? {
         if (active == nonempty) return null

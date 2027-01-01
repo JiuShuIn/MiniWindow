@@ -10,6 +10,11 @@ fun WindowOptions.targetFps(role: WindowFrameRole): Int = when (role) {
     WindowFrameRole.BYPASS -> 0
 }
 
+/** Presentation stops only after the dock animation has finished or the screen turns off.
+ * Keep the display alive for video, audio and static frames. A visible sibling wins by UID. */
+fun WindowOptions.producerFps(role: WindowFrameRole, paused: Boolean): Int =
+    if (paused && role != WindowFrameRole.BYPASS) WindowOptions.FPS_RANGE.first else targetFps(role)
+
 /** Timing of producer notifications for a single texture. All times share the same monotonic clock. */
 class TextureFramePacer {
     var fps = 0
@@ -54,6 +59,18 @@ data class UidFrameDemand(val uid: Int, val targetFps: Int)
 object FrameRateAggregator {
     class Plan(val limits: Map<Int, Int>, val primaryBypass: Boolean)
     val EMPTY = Plan(emptyMap(), false)
+
+    /** Only UIDs eligible for a cap need a primary-display visibility check.
+     * The caller can remove each match without modifying the display snapshot. */
+    fun primaryCandidates(
+        displays: Map<Int, Set<Int>>,
+        unrestricted: List<Int>,
+    ): MutableSet<Int> {
+        val candidates = hashSetOf<Int>()
+        for (apps in displays.values) candidates.addAll(apps)
+        for (id in unrestricted) candidates.removeAll(displays.getValue(id))
+        return candidates
+    }
 
     fun forDisplays(
         targets: Map<Int, Int>,
@@ -131,6 +148,25 @@ class FrameRateOverrides(private val apply: (uid: Int, fps: Int) -> Boolean) {
     @Volatile var active = false
         private set
     val needsRetry get() = pendingClears.isNotEmpty()
+
+    /** A foreground task is a reason to lift existing limits only. Applying any
+     * new ones still requires a complete, consistent display snapshot. */
+    fun releaseForForeground(uids: Set<Int>?): Boolean {
+        if (!active) return false
+        if (uids == null) {
+            // The task disappeared or could not be queried. Favor foreground smoothness.
+            update(emptyMap())
+            return true
+        }
+        var matched = false
+        for (uid in uids) {
+            if (uid !in applied) continue
+            matched = true
+            if (uid !in pendingClears) clear(uid, retries = 2)
+        }
+        active = applied.isNotEmpty()
+        return matched
+    }
 
     fun update(targets: Map<Int, Int>) {
         for (uid in targets.keys) pendingClears.remove(uid)

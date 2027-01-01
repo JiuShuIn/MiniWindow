@@ -41,8 +41,8 @@ internal class SidebarController(private val host: Service) :
     private val prefs = host.getSharedPreferences(PrefKeys.PREFS_NAME, Context.MODE_PRIVATE)
     private val windows = host.getSystemService(WindowManager::class.java)
     private val displays = host.getSystemService(DisplayManager::class.java)
-    private val gestures = ViewConfiguration.get(host).scaledTouchSlop
-    private val inwardTriggerPx = 18f * host.resources.displayMetrics.density
+    private var gestures = ViewConfiguration.get(host).scaledTouchSlop
+    private var inwardTriggerPx = 18f * host.resources.displayMetrics.density
     private val clock = Choreographer.getInstance()
     private val receiver = WindowLaunchReceiver()
     private val drag = DragPosition()
@@ -53,6 +53,9 @@ internal class SidebarController(private val host: Service) :
     private var started = false
     private var right = false
     private var landscape = false
+    private var displayWidth = 0
+    private var displayHeight = 0
+    private var densityDpi = 0
     private var limit = 0
     private val offsetKey get() = if (landscape) PrefKeys.SIDEBAR_OFFSET_LANDSCAPE else PrefKeys.SIDEBAR_OFFSET_PORTRAIT
     private val params = WindowManager.LayoutParams().apply {
@@ -110,6 +113,11 @@ internal class SidebarController(private val host: Service) :
         }
         val res = host.resources
         val bounds = windows.currentWindowMetrics.bounds
+        displayWidth = bounds.width()
+        displayHeight = bounds.height()
+        densityDpi = res.displayMetrics.densityDpi
+        gestures = ViewConfiguration.get(host).scaledTouchSlop
+        inwardTriggerPx = 18f * res.displayMetrics.density
         landscape = bounds.width() > bounds.height()
         params.width = res.getDimensionPixelSize(R.dimen.sidebar_handle_width)
         params.height = res.getDimensionPixelSize(R.dimen.sidebar_handle_height)
@@ -244,7 +252,9 @@ internal class SidebarController(private val host: Service) :
     override fun onDisplayChanged(displayId: Int) {
         if (displayId != Display.DEFAULT_DISPLAY || !listening) return
         val bounds = windows.currentWindowMetrics.bounds
-        if (landscape == (bounds.width() > bounds.height())) return
+        if (bounds.width() == displayWidth && bounds.height() == displayHeight &&
+            host.resources.displayMetrics.densityDpi == densityDpi
+        ) return
         picker?.dispose()
         picker = null
         detach()

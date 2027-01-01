@@ -6,6 +6,7 @@ import android.os.Handler
 import androidx.lifecycle.MutableLiveData
 import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.ipc.WindowClient
+import com.jiushuin.miniwindow.update.AppUpdateManager
 
 class MiniWindowApplication : Application() {
     companion object {
@@ -26,6 +27,7 @@ class MiniWindowApplication : Application() {
         instance = this
         settings.registerOnSharedPreferenceChangeListener(observeSettings)
         WindowClient.initialize(this)
+        AppUpdateManager.initialize(this)
     }
 
     fun syncConfigToService() {

@@ -220,8 +220,41 @@ internal class MiniDrag(context: Context) : WindowDrag(context) {
         fun flingToEdge(velocity: Float) = abs(velocity) > 3000f
     }
 
-    fun pastEdge(x: Int, screenWidth: Int, miniWidth: Int) = abs(x.toFloat()) >= (screenWidth - miniWidth * .62f) / 2f
-    fun flungOut(x: Int) = (x < 0 && vx < -1400f) || (x > 0 && vx > 1400f)
+    private var startLeft = 0f
+    private var startTop = 0f
+    val left get() = startLeft + dx
+    val top get() = startTop + dy
+    var offsetX = 0
+        private set
+    var offsetY = 0
+        private set
+    var tucked = false
+        private set
+
+    fun begin(event: MotionEvent, bounds: Rect, screen: WindowGeometry.Viewport) {
+        begin(event)
+        startLeft = bounds.left.toFloat()
+        startTop = bounds.top.toFloat()
+        offsetX = (bounds.exactCenterX() - screen.width / 2f).roundToInt()
+        offsetY = (bounds.exactCenterY() - screen.height / 2f).roundToInt()
+        tucked = false
+    }
+
+    /** Return true only on a threshold crossing, for a single haptic tick. */
+    fun updatePosition(sizes: WindowLayout): Boolean {
+        val screen = sizes.viewport
+        offsetX = (left + sizes.miniWidth / 2f - screen.width / 2f).roundToInt()
+        offsetY = (top + sizes.miniHeight / 2f - screen.height / 2f).roundToInt()
+        val wasTucked = tucked
+        tucked = pastEdge(offsetX, screen.width, sizes.miniWidth)
+        return tucked != wasTucked
+    }
+
+    fun shouldHide(sizes: WindowLayout): Boolean =
+        tucked || pastEdge(offsetX, sizes.viewport.width, sizes.miniWidth) || flungOut(offsetX)
+
+    private fun pastEdge(x: Int, screenWidth: Int, miniWidth: Int) = abs(x.toFloat()) >= (screenWidth - miniWidth * .62f) / 2f
+    private fun flungOut(x: Int) = (x < 0 && vx < -1400f) || (x > 0 && vx > 1400f)
     fun dockLeft(x: Int) = if (flingToEdge(vx)) vx < 0 else x <= 0
     fun close(rawY: Float, screenHeight: Int) = rawY <= screenHeight * .10f
 }

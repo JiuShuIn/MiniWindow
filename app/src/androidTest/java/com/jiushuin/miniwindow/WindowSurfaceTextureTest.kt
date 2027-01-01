@@ -147,13 +147,15 @@ class WindowSurfaceTextureTest {
                 stage.show()
             }
             assertTrue("No initial backdrop", initialized.await(3, TimeUnit.SECONDS))
+            val notifications = AtomicInteger()
             runner.runOnMainSync {
                 started = true
                 val transition = SwipeWindowTransition(card, texture, true, { false }, { live.countDown() },
                     { true }, {})
                 swipe = transition
                 transition.previewReady()
-                transition.requestPreview()
+                transition.requestPreview { notifications.incrementAndGet() }
+                assertEquals(0, notifications.get())
                 assertFalse("Request received before submission", transition.previewSubmitted)
                 transition.beginMove {
                     moves.incrementAndGet()
@@ -166,6 +168,7 @@ class WindowSurfaceTextureTest {
             assertTrue("No live frame", live.await(3, TimeUnit.SECONDS))
             val handoff = checkNotNull(swipe)
             assertTrue("Missing frame acknowledgement", handoff.previewSubmitted)
+            assertEquals(1, notifications.get())
             assertEquals(1, moves.get())
             runner.runOnMainSync {
                 zoom = FullscreenTransition(card, FullscreenGeometry(90, 150, 300, 500, 480, 800, 24f, 0f),
@@ -209,7 +212,7 @@ class WindowSurfaceTextureTest {
             val card = View(app).apply { alpha = 0f }
             val swipe = SwipeWindowTransition(card, View(app), true, { false }, {}, { false }, {})
             try {
-                swipe.requestPreview()
+                swipe.requestPreview { error("Unattached card cannot acknowledge a frame") }
                 swipe.previewReady()
                 assertEquals(0f, card.alpha, 0f)
                 assertFalse(swipe.previewSubmitted)
@@ -277,6 +280,45 @@ class WindowSurfaceTextureTest {
             assertNull(SwipeWindowTransition.rotatingPreview)
         } finally {
             runner.runOnMainSync { swipes.forEach { it.cancel() } }
+        }
+    }
+
+    @Test fun portraitSwipeIgnoresLayoutOnlyUpdatesAndHandlesAnEarlyStaticPage() {
+        val done = CountDownLatch(3)
+        val checks = IntArray(4)
+        val finishes = IntArray(4)
+        val transitions = mutableListOf<SwipeWindowTransition>()
+        try {
+            runner.runOnMainSync {
+                repeat(4) { index ->
+                    val card = View(app).apply { alpha = 0f }
+                    // A TextureView without our listener simulates a platform-managed surface.
+                    val texture = if (index == 2) TextureView(app) else View(app)
+                    val swipe = SwipeWindowTransition(card, texture, true, { false },
+                        { finishes[index]++; done.countDown() }, { false }, { fail("Empty handoff") },
+                        portraitTargetDrawn = { ++checks[index] >= 2 })
+                    transitions += swipe
+                    swipe.previewReady()
+                    swipe.beginMove {}
+                    if (index == 1) assertFalse(swipe.frameUpdated())
+                    swipe.taskArrived()
+                    repeat(5) { assertFalse(swipe.frameUpdated(produced = false)) }
+                    assertTrue(swipe.acceptsPreview)
+                    if (index == 0) {
+                        assertTrue(swipe.frameUpdated())
+                        assertFalse(swipe.frameUpdated(produced = false))
+                        assertTrue(swipe.acceptsPreview)
+                    }
+                }
+            }
+            assertTrue(done.await(1, TimeUnit.SECONDS))
+            runner.runOnMainSync {
+                assertArrayEquals(intArrayOf(0, 2, 2, 0), checks)
+                assertArrayEquals(intArrayOf(1, 1, 1, 0), finishes)
+                assertTrue(transitions.last().acceptsPreview)
+            }
+        } finally {
+            runner.runOnMainSync { transitions.forEach { it.cancel() } }
         }
     }
 

@@ -12,9 +12,8 @@
   </p>
 
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
-
   <p>
-    <strong><a href="https://miniwindow.jiushuin.com">Official Website &amp; Docs</a></strong> ·
+    <strong><a href="https://miniwindow.jiushuin.com/en">Official Website &amp; Docs</a></strong> ·
     <strong><a href="https://github.com/JiuShuIn/MiniWindow/releases/latest">Download APK from GitHub Releases</a></strong> (<a href="https://github.com/JiuShuIn/MiniWindow/releases">All releases</a>)
   </p>
 
@@ -90,7 +89,7 @@ Minimum install requirement: **Android 13 (API 33)**, root access, and a framewo
     </td>
     <td align="center" width="33%">
       <img src="docx/media/en/README/README009.png" width="100%" alt="Appearance settings"><br>
-      <sub><b>Appearance</b> · Custom DPI, dim, live blur, and language</sub>
+      <sub><b>Appearance</b> · Custom DPI, dim, live blur, dark mode, and language</sub>
     </td>
     <td align="center" width="33%">
       <img src="docx/media/en/README/README004.png" width="100%" alt="Services and permissions screen"><br>
@@ -129,15 +128,16 @@ Minimum install requirement: **Android 13 (API 33)**, root access, and a framewo
 
 ## Key Features
 
-- **Multiple launch entries** — Open floating windows via swipe-up-and-hold (Launcher3 / Pixel Launcher), the optional global sidebar, a Quick Settings tile, notification action buttons, or the external [Open API](docx/open-api.en.md). The sidebar includes live search, an A–Z index rail, favorite sorting, and work profile / cloned app support.
-- **Window controls & independent rotation** — Drag the top 3-dot pill to move, drag either curved bottom corner to resize freely, drag to the top edge to restore fullscreen, or drag to the bottom edge to send to background. Tap the top pill for Fullscreen, Mini, Close, and Rotate actions, with separate portrait, landscape, and mini scale ratios and smooth orientation transitions.
+- **Multiple launch entries** — Open floating windows via swipe-up-and-hold (Launcher3 / Pixel Launcher), the optional global sidebar, a Quick Settings tile, notification action buttons, or the external [Open API](docx/open-api.en.md). The sidebar includes live search, an A–Z index rail, favorite sorting, and work profile / cloned app support. Forwarded notifications preserve original actions (such as quick reply) alongside **Open in window**.
+- **Window controls & independent rotation** — Drag the top 3-dot pill to move, drag either curved bottom corner to resize freely, drag to the top edge to restore fullscreen, or drag to the bottom edge to send to background. Tap the top pill for Fullscreen, Mini, Close, and Rotate actions. Rotate is hidden by default for fixed-orientation apps (toggle **Always show rotate button** under **Window & layout** to show it for all apps), with separate portrait, landscape, and mini scale ratios and smooth orientation transitions.
 - **Multi-window & edge docking** — Run multiple floating apps simultaneously with independent focus and touch/back routing. Configure a maximum concurrent window limit (oldest unused window returns to background first). Mini windows stagger automatically and merge into one shared edge handle when docked, letting you restore a single app or expand all at once.
 - **Per-state frame rate caps** — Choose between **Smooth**, **Balanced**, and **Battery** presets, or tune focused, unfocused, and mini windows individually between `10` and `144 fps` (set back to Auto to follow the system refresh rate). Apps visible on the main display are never throttled, and caps clear automatically on fullscreen or close.
-- **Display & IME adaptation** — Custom per-window DPI, backdrop dimming, rotation lock, bilingual UI with in-app language switching, and real-time progressive blur across both Jetpack Compose and native View overlays. When the soft keyboard opens, its occluded region is mapped into each window's coordinates so apps can adjust their layout.
+- **Display & IME adaptation** — Custom per-window DPI, backdrop dimming, **Dark mode** (**Follow system** / **Dark** / **Light**), bilingual UI with in-app language switching, and real-time progressive blur across both Jetpack Compose and native View overlays. When the soft keyboard opens, its occluded region is mapped into each window's coordinates so apps can adjust their layout.
 
 ## Download & Installation
 
 - **Prebuilt APK & source archive**: Download from **[GitHub Releases (latest)](https://github.com/JiuShuIn/MiniWindow/releases/latest)** ([view all releases](https://github.com/JiuShuIn/MiniWindow/releases)).
+- **In-app updates**: Check for updates and optionally auto-download APKs under **About** using the official website download page and GitHub Releases, with HTTPS host allowlisting and package name, version, and signing certificate verification before launching the installer.
 - **Build from source**: Requires JDK 21 and Android SDK 36; see [Build & Development](docx/development.en.md) for Gradle commands.
 
 ### Setup Steps
@@ -172,6 +172,8 @@ See the [full setup walkthrough](docx/usage.en.md#setup) for detailed steps.
 | Accessibility Service **or** Foreground Service (`FOREGROUND_SERVICE_SPECIAL_USE`) | Required (pick one) | Keeps the sidebar, quick launch entries, and external broadcast receiver active (`RECEIVE_BOOT_COMPLETED` restores state after boot) |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` | Optional | Adds a floating-window launch action to notifications for selected apps |
 | `POST_NOTIFICATIONS` | Optional | Used by the foreground keep-alive service and notification bridge |
+| `INTERNET` | Optional | Checks for and downloads app updates under **About** (official website download page and GitHub Releases) |
+| `REQUEST_INSTALL_PACKAGES` | Optional | Launches the system installer after verifying the downloaded APK's package name, version, and signature |
 
 ### Known Limitations
 
@@ -188,7 +190,7 @@ Each floating window runs its target task inside a dedicated `VirtualDisplay` re
 
 | Module | Responsibility |
 | --- | --- |
-| [app](app/) | Jetpack Compose UI, launch entries, Room preferences, AIDL IPC, Xposed hooks, and window runtime |
+| [app](app/) | Jetpack Compose UI, launch entries, in-app updates, Room preferences, AIDL IPC, Xposed hooks, and window runtime |
 | [window-core](window-core/) | Pure Kotlin window ordering, gesture arbitration, edge-dock layout, IME geometry, spring physics, and frame-rate aggregation |
 | [blur-compose](blur-compose/) | Compose theme, reusable UI components, and progressive blur rendering for Compose and native Views |
 | [platform-contracts](platform-contracts/) | Compile-only Android framework callback declarations supplied by the OS at runtime |

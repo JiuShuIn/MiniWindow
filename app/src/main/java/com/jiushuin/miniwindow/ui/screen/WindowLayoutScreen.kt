@@ -20,7 +20,6 @@ import blur.compose.ExpressiveModalRequest
 import blur.compose.IntSliderInputRow
 import blur.compose.LocalOverlayController
 import blur.compose.ModalConfirmContent
-import blur.compose.SettingNavRow
 import blur.compose.SettingsDivider
 import blur.compose.SettingsGroup
 import blur.compose.SettingsSubPageScaffold
@@ -36,9 +35,7 @@ fun WindowLayoutScreen(
 ) {
     val context = LocalContext.current
     val overlay = LocalOverlayController.current
-    val resetAnchor = "layout.resetOverlay"
     val defaultAnchor = "layout.resetDefaults"
-    val resetOverlayTitle = stringResource(R.string.layout_reset_overlay)
     val resetDefaultsTitle = stringResource(R.string.layout_reset_defaults_title)
 
     SettingsSubPageScaffold(
@@ -108,37 +105,10 @@ fun WindowLayoutScreen(
             item("behavior") {
                 SettingsGroup(stringResource(R.string.layout_group_behavior)) {
                     CompactSwitchRow(
-                        title = stringResource(R.string.layout_lock_rotation),
-                        subtitle = stringResource(R.string.layout_lock_rotation_subtitle),
-                        checked = state.lockRotation,
-                        onCheckedChange = state::updateLockRotation
-                    )
-                    SettingsDivider(insetStart = BlurLayout.rowInset)
-                    SettingNavRow(
-                        title = resetOverlayTitle,
-                        icon = Icons.Rounded.RestartAlt,
-                        summary = stringResource(R.string.layout_reset_overlay_summary),
-                        anchorId = resetAnchor,
-                        overlayController = overlay,
-                        onClick = {
-                            overlay.open(
-                                ExpressiveModalRequest(
-                                    anchorId = resetAnchor,
-                                    title = resetOverlayTitle
-                                ) { dismiss ->
-                                    ModalConfirmContent(
-                                        message = stringResource(R.string.layout_reset_overlay_message),
-                                        confirmText = stringResource(R.string.layout_reset_overlay_confirm),
-                                        onCancel = dismiss,
-                                        onConfirm = {
-                                            state.resetOverlayPositions()
-                                            dismiss()
-                                            onFeedback(context.getString(R.string.layout_reset_overlay_done))
-                                        }
-                                    )
-                                }
-                            )
-                        }
+                        title = stringResource(R.string.layout_always_show_rotate),
+                        subtitle = stringResource(R.string.layout_always_show_rotate_subtitle),
+                        checked = state.alwaysShowRotate,
+                        onCheckedChange = state::updateAlwaysShowRotate
                     )
                 }
             }
@@ -161,9 +131,13 @@ fun WindowLayoutScreen(
                                     confirmText = stringResource(R.string.common_restore_defaults),
                                     onCancel = dismiss,
                                     onConfirm = {
-                                        state.resetWindowLayoutDefaults()
                                         dismiss()
-                                        onFeedback(context.getString(R.string.layout_reset_defaults_done))
+                                        state.resetWindowLayoutDefaults { synced ->
+                                            onFeedback(context.getString(
+                                                if (synced) R.string.layout_reset_defaults_done
+                                                else R.string.layout_reset_local_only
+                                            ))
+                                        }
                                     }
                                 )
                             }

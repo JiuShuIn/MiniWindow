@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowCompat
 import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService
@@ -44,6 +45,12 @@ class MainActivity : ComponentActivity() {
                     runCatching {
                         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                         am?.appTasks?.firstOrNull()?.setExcludeFromRecents(hidden)
+                    }
+                },
+                onDarkThemeChanged = { darkTheme ->
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !darkTheme
+                        isAppearanceLightNavigationBars = !darkTheme
                     }
                 },
                 onExitApp = { finish() }

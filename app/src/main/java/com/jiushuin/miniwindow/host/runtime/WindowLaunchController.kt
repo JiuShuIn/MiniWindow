@@ -3,6 +3,7 @@ package com.jiushuin.miniwindow.host.runtime
 import android.graphics.Rect
 import android.os.SystemClock
 import com.jiushuin.miniwindow.core.Handoff
+import com.jiushuin.miniwindow.core.SwipePrewarm
 import com.jiushuin.miniwindow.ipc.WindowOpenRequest
 import com.jiushuin.miniwindow.host.window.WindowScene
 
@@ -26,8 +27,11 @@ internal object WindowLaunchController {
 
     private fun make(request: WindowOpenRequest, preview: Boolean): WindowScene {
         val offset = if (request.positioned || request.mini) 0 else nextSlot
-        val landscape = request.preferLandscape == true || SystemTaskController.isDefaultDisplayLandscape() ||
-            (request.taskId > 0 && SystemTaskController.isTaskCurrentlyLandscape(request.taskId))
+        // The launcher has already mapped both axes for a prepared swipe. Home
+        // can turn while the async request is queued, independently of the task.
+        val landscape = if (preview && request.preferLandscape != null) request.preferLandscape
+            else request.preferLandscape == true || SystemTaskController.isDefaultDisplayLandscape() ||
+                (request.taskId > 0 && SystemTaskController.isTaskCurrentlyLandscape(request.taskId))
         val ax = if (request.explicitBounds != null && !request.explicitBounds.isEmpty) {
             request.explicitBounds.centerX()
         } else request.x
@@ -109,7 +113,7 @@ internal object WindowLaunchController {
             if (request.gesture == it.key && it.window.active) {
                 // The finger can move between arming the gesture and releasing it.
                 it.window.updatePreparedBounds(request.explicitBounds)
-                expireAfterRelease(it)
+                renewPreviewTimeout(it)
                 return
             }
             discard(it)
@@ -122,25 +126,27 @@ internal object WindowLaunchController {
         snapshot(preview, ticket)
         preview.start()
         if (!preview.active) return
-        expireAfterRelease(ticket)
+        renewPreviewTimeout(ticket)
     }
 
-    private fun expireAfterRelease(ticket: Handoff.Ticket<WindowScene>) {
+    private fun renewPreviewTimeout(ticket: Handoff.Ticket<WindowScene>) {
         // Renew only the expiry. The scene may also have a snapshot retry queued.
         mainHandler.removeCallbacksAndMessages(ticket)
-        later(ticket, 2200L) { discard(ticket) }
+        later(ticket, SwipePrewarm.HOST_TIMEOUT_MS) { discard(ticket) }
     }
 
     /** A match is not a drawn preview. Only acknowledge the submitted frame of this ticket. */
-    fun requestReveal(task: Int, bounds: Rect?): Boolean {
+    fun requestReveal(task: Int, bounds: Rect?, onSubmitted: (() -> Unit)? = null): Boolean {
         val ticket = staged.pending ?: return false
         if (ticket.key.taskId != task) return false
-        if (ticket.window.hasSubmittedPreview) return staged.pending === ticket
+        if (onSubmitted == null && ticket.window.hasSubmittedPreview) return staged.pending === ticket
         runOnMainThread {
             if (staged.pending === ticket && ticket.window.active) {
                 runCatching {
                     ticket.window.updatePreparedBounds(bounds)
-                    ticket.window.revealPreparedOverlay()
+                    ticket.window.revealPreparedOverlay(onSubmitted?.let { notify ->
+                        { if (staged.pending === ticket && ticket.window.active) notify() }
+                    })
                 }.onFailure { discard(ticket) }
             }
         }

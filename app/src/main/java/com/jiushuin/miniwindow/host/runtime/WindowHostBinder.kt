@@ -15,6 +15,7 @@ import com.jiushuin.miniwindow.ipc.IWindowHost
 import com.jiushuin.miniwindow.ipc.WindowMode
 import com.jiushuin.miniwindow.ipc.WindowOpenRequest
 import com.jiushuin.miniwindow.ipc.IWindowPresence
+import com.jiushuin.miniwindow.ipc.ISwipePreviewCallback
 import com.jiushuin.miniwindow.core.WindowGeometry
 import kotlin.math.roundToInt
 
@@ -33,8 +34,13 @@ internal object WindowHostBinder : IWindowHost.Stub() {
         return presence.revision
     }
 
-    fun presenceChanged() {
-        val revision = presence.publish(WindowRuntime.hasActiveWindows) ?: return
+    // Publish only when SystemUI should start or stop forwarding primary-display input.
+    // A docked or mini window handles its own touches directly.
+    fun inputRoutingChanged() {
+        val revision = presence.publishInputDemand(
+            focused = WindowRuntime.backTarget != null,
+            pickerShowing = HiddenDockController.showing,
+        ) ?: return
         val size = listeners.beginBroadcast()
         try {
             repeat(size) { i -> runCatching { listeners.getBroadcastItem(i).changed(revision) } }
@@ -57,12 +63,13 @@ internal object WindowHostBinder : IWindowHost.Stub() {
     override fun getOpenWindowCount() = WindowRuntime.windowRegistry.state.frontFirst.count { it.active }
 
     override fun updateConfig(density: Int, portrait: Int, landscape: Int, miniature: Int,
-        dim: Int, manual: Boolean, limit: Int) = submit {
+        dim: Int, reserved: Boolean, limit: Int) = submit {
         val current = WindowRuntime.options
         WindowRuntime.updateOptions(
             WindowOptions(
-                density, portrait, landscape, miniature, dim, manual, limit,
+                density, portrait, landscape, miniature, dim, limit,
                 current.focusedFps, current.unfocusedFps, current.miniFps,
+                current.alwaysShowRotate,
             )
         )
     }
@@ -74,6 +81,12 @@ internal object WindowHostBinder : IWindowHost.Stub() {
                 unfocusedFps = unfocusedFps,
                 miniFps = miniFps,
             )
+        )
+    }
+
+    override fun updateAlwaysShowRotate(alwaysShow: Boolean) = submit {
+        WindowRuntime.updateOptions(
+            WindowRuntime.options.copy(alwaysShowRotate = alwaysShow)
         )
     }
 
@@ -102,18 +115,19 @@ internal object WindowHostBinder : IWindowHost.Stub() {
                 focusedFps = current.focusedFps,
                 unfocusedFps = current.unfocusedFps,
                 miniFps = current.miniFps,
+                alwaysShowRotate = current.alwaysShowRotate,
             )
         )
         WindowLaunchController.open(request.currentTask(), swipe = false)
     }
 
     override fun createWindow(app: ComponentName?, profile: Int, task: Int, density: Int, portrait: Int,
-        landscape: Int, miniature: Int, dim: Int, manual: Boolean, x: Int, y: Int) =
-        open(WindowOpenRequest(app, profile, task, x, y), WindowOptions(density, portrait, landscape, miniature, dim, manual))
+        landscape: Int, miniature: Int, dim: Int, reserved: Boolean, x: Int, y: Int) =
+        open(WindowOpenRequest(app, profile, task, x, y), WindowOptions(density, portrait, landscape, miniature, dim))
 
     override fun createMiniWindow(app: ComponentName?, profile: Int, task: Int, density: Int, portrait: Int,
-        landscape: Int, miniature: Int, dim: Int, manual: Boolean) =
-        open(WindowOpenRequest(app, profile, task, mode = WindowMode.MINI), WindowOptions(density, portrait, landscape, miniature, dim, manual))
+        landscape: Int, miniature: Int, dim: Int, reserved: Boolean) =
+        open(WindowOpenRequest(app, profile, task, mode = WindowMode.MINI), WindowOptions(density, portrait, landscape, miniature, dim))
 
     override fun launchFromSwipeGesture(app: ComponentName?, profile: Int, task: Int, x: Int, y: Int, wide: Boolean) =
         submit { WindowLaunchController.open(WindowOpenRequest(app, profile, task, x, y, wide).currentTask(), swipe = true) }
@@ -142,6 +156,22 @@ internal object WindowHostBinder : IWindowHost.Stub() {
         return WindowLaunchController.requestReveal(task, bounds)
     }
 
+    // Queue behind the oneway preparation on the same endpoint. A synchronous read
+    // here can race the creation of the preview on the host UI thread.
+    override fun revealSwipePreview(
+        task: Int, left: Int, top: Int, width: Int, height: Int, callback: ISwipePreviewCallback?
+    ) = submit {
+        val bounds = if (width > 0 && height > 0) Rect(left, top, left + width, top + height) else null
+        val notify: (() -> Unit)? = callback?.let { remote ->
+            {
+                runCatching { remote.onPreviewSubmitted() }
+                    .onFailure { HostLog.d("Launcher disconnected", it) }
+                Unit
+            }
+        }
+        WindowLaunchController.requestReveal(task, bounds, notify)
+    }
+
     override fun destroyAllWindows() = submit { WindowLaunchController.closeAll() }
     override fun destroyWindow(display: Int) = submit {
         WindowRuntime.getWindow(display)?.let(SystemTaskController::closeWindowToBackground)
@@ -157,7 +187,13 @@ internal object WindowHostBinder : IWindowHost.Stub() {
     override fun onDisplay0TouchDown(x: Float, y: Float) = WindowRuntime.touchDown(x, y)
 
     override fun getSwipeTargetWidthPx(wide: Boolean): Int {
-        if (!WindowRuntime.ready) return 0
+        val widths = IntArray(2)
+        getSwipeConfiguration(widths)
+        return widths[if (wide) 1 else 0]
+    }
+
+    override fun getSwipeConfiguration(widths: IntArray?): String {
+        if (!WindowRuntime.ready || widths == null || widths.size < 2) return HostStrings.languageTag
         val dm = AndroidHostServices.systemUiContext.resources.displayMetrics
         val bounds = runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.bounds }.getOrNull()
         val w = bounds?.width()?.takeIf { it > 0 } ?: dm.widthPixels
@@ -165,9 +201,11 @@ internal object WindowHostBinder : IWindowHost.Stub() {
         // Cache the user's preference against the short side. Quickstep can
         // return to a portrait or landscape home after this asynchronous call.
         val width = minOf(w, h)
-        if (wide) return (width * WindowRuntime.options.landscapeScale).roundToInt()
-        return WindowGeometry.initialSize(
-            width, maxOf(w, h), dm.density, false, WindowRuntime.options, WindowRuntime.preferredPortraitWidthPx,
+        val options = WindowRuntime.options
+        widths[0] = WindowGeometry.initialSize(
+            width, maxOf(w, h), dm.density, false, options, WindowRuntime.preferredPortraitWidthPx,
         ).width
+        widths[1] = (width * options.landscapeScale).roundToInt()
+        return HostStrings.languageTag
     }
 }

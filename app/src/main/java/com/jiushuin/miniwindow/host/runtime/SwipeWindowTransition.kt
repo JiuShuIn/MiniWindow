@@ -1,7 +1,9 @@
 package com.jiushuin.miniwindow.host.runtime
 
 import android.os.IBinder
+import android.view.TextureView
 import android.view.View
+import com.jiushuin.miniwindow.core.PreviewSubmission
 
 /**
  * One owner for preview -> live content. The transfer and the first drawn frame have
@@ -17,6 +19,7 @@ internal class SwipeWindowTransition(
     private val recoverTask: () -> Boolean,
     private val onEmpty: () -> Unit,
     private val wideTargetDrawn: (() -> Boolean?)? = null,
+    private val portraitTargetDrawn: (() -> Boolean?)? = null,
 ) {
     companion object {
         // The launcher has a single foreground gesture. WMS reads the window
@@ -31,8 +34,8 @@ internal class SwipeWindowTransition(
     private var requested = false
     private var preview = false
     // Binder can read the result without blocking either the host or the launcher UI.
-    @Volatile var previewSubmitted = false
-        private set
+    private val submission = PreviewSubmission()
+    val previewSubmitted get() = submission.submitted
     private var pendingMove: (() -> Unit)? = null
     private val startMove = Runnable {
         val action = pendingMove
@@ -40,6 +43,7 @@ internal class SwipeWindowTransition(
         if (phase == Phase.MOVING) action?.invoke()
     }
     private var frames = 0
+    private var earlyBuffer = false
     val live get() = phase == Phase.LIVE
     val acceptsPreview get() = phase <= Phase.WAITING_FRAME
 
@@ -66,6 +70,12 @@ internal class SwipeWindowTransition(
     private val staticFrame = object : Runnable {
         override fun run() {
             if (phase != Phase.WAITING_FRAME) return
+            // A portrait page may have produced its only buffer before routing, or
+            // the ROM may own frame delivery. Query draw state only in that fallback.
+            if (wideTargetDrawn == null && frames == 0 && portraitTargetDrawn?.invoke() == false) {
+                if (drawChecks++ < 3) mainHandler.postDelayed(this, framesMs(3))
+                return // A delayed producer can still arrive before the task deadline.
+            }
             // During the move a landscape activity can briefly draw a letterboxed
             // copy of its previous buffer. Keep the preview until the new window
             // has drawn. Bound checks for platforms with unreliable draw state.
@@ -96,16 +106,18 @@ internal class SwipeWindowTransition(
         rotatingPreview = token
     }
 
-    fun requestPreview() {
+    fun requestPreview(onSubmitted: (() -> Unit)? = null) {
+        if (!staged || !acceptsPreview) return
+        if (onSubmitted != null) submission.observe(onSubmitted)
         requested = true
-        if (!staged || !preview || !acceptsPreview) return
+        if (!preview) return
         registerRotationToken()
         // Early captures can precede attachment. Only reveal with a submission callback.
         if (!card.isAttachedToWindow || card.alpha == 1f) return
         card.alpha = 1f
         card.afterFrameSubmission {
             if (phase == Phase.CANCELLED) return@afterFrameSubmission
-            previewSubmitted = true
+            submission.commit()
             mainHandler.removeCallbacks(startMove)
             startMove.run()
         }
@@ -141,19 +153,23 @@ internal class SwipeWindowTransition(
         mainHandler.removeCallbacks(deadline)
         mainHandler.postDelayed(deadline, 1200L)
         // The only frame of a static page may already have arrived before routing.
-        if (wideTargetDrawn != null) mainHandler.postDelayed(staticFrame, 96L)
+        if (wideTargetDrawn != null || earlyBuffer ||
+            (texture is TextureView && (texture.surfaceTexture as? WindowSurfaceTexture)?.tracksProducerFrames != true)
+        ) mainHandler.postDelayed(staticFrame, 96L)
     }
 
     /** Only the first attached buffer may be compared with the gesture preview. */
     fun frameUpdated(produced: Boolean = true): Boolean {
+        // Layout can update the texture before the app queues any content.
+        if (!produced) return false
+        if (phase == Phase.MOVING) earlyBuffer = true
         if (phase != Phase.WAITING_FRAME) return false
+        if (frames == 0) mainHandler.removeCallbacks(staticFrame)
         if (wideTargetDrawn != null) {
-            // A layout-only TextureView update is not a new producer buffer.
             // Start the short settling interval once. Repeated frames from a
             // video must never postpone it, and a static page needs no retry.
-            if (!produced || frames != 0) return false
+            if (frames != 0) return false
             frames = 1
-            mainHandler.removeCallbacks(staticFrame)
             mainHandler.postDelayed(staticFrame, framesMs(6))
             return true
         }
@@ -180,6 +196,8 @@ internal class SwipeWindowTransition(
     private fun finish() {
         if (phase != Phase.SUBMITTING) return
         phase = Phase.LIVE
+        // A missing snapshot can take the live fallback without a preview commit.
+        submission.stopListening()
         releasePreviewToken()
         if (staged && !preview) card.alpha = 1f
         clearTimers()
@@ -202,7 +220,7 @@ internal class SwipeWindowTransition(
     fun cancel() {
         phase = Phase.CANCELLED
         releasePreviewToken()
-        previewSubmitted = false
+        submission.cancel()
         clearTimers()
     }
 }

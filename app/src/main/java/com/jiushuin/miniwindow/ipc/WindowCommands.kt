@@ -71,7 +71,7 @@ internal data class WindowOpenRequest(
     val explicitBounds: Rect? = null,
 ) {
     val key = WindowKey(component?.packageName.orEmpty(), userId)
-    val gesture = HandoffKey(taskId, key)
+    val gesture = HandoffKey(taskId, key, wide = preferLandscape == true)
     val mini get() = mode == WindowMode.MINI
     val valid get() = userId >= 0 && (taskId > 0 || component != null)
     val positioned get() = explicitBounds?.isEmpty == false || (x >= 0 && y >= 0)

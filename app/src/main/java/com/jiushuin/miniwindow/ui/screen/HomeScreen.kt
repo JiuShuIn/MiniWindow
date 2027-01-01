@@ -201,6 +201,7 @@ fun HomeScreen(
                 BlurHomeRow(
                     title = stringResource(R.string.about_title),
                     icon = Icons.Rounded.Info,
+                    showBadgeDot = state.hasUpdateAvailable,
                     onClick = { onNavigate(MiniWindowRoute.About) }
                 )
             }

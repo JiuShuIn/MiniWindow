@@ -4,6 +4,25 @@
 
 Technical code changes, interface updates, and added tests per release, separated by kernel and companion app. For user-facing release highlights, see [Release Notes](changelog.en.md).
 
+## V1.2.0 · Build 95 (Kernel 90)
+
+Consolidated technical summary relative to V1.1.0 (`9b896f6`, tag `V1.1.0`).
+
+### Kernel & System Runtime (Kernel 90)
+
+- **Version bump**: Bumped `miniWindowKernelBuild` from `86` to `90` in `app/build.gradle.kts`.
+- **AIDL & presence updates**: Renamed the legacy `manual` parameter slot to `boolean reserved` in [IWindowHost.aidl](../app/src/main/aidl/com/jiushuin/miniwindow/ipc/IWindowHost.aidl) for ABI compatibility, and appended `updateAlwaysShowRotate(boolean alwaysShow)`, `revealSwipePreview(task, left, top, width, height, ISwipePreviewCallback)`, and `getSwipeConfiguration(out int[] widths)`. Added oneway [ISwipePreviewCallback.aidl](../app/src/main/aidl/com/jiushuin/miniwindow/ipc/ISwipePreviewCallback.aidl), and updated [IWindowPresence.aidl](../app/src/main/aidl/com/jiushuin/miniwindow/ipc/IWindowPresence.aidl) semantics so odd revisions request primary-display input routing for window focus or an open dock picker.
+- **Rotation button policy & module splits**: Removed `manualRotation` from `WindowOptions.kt` and added `alwaysShowRotate` (default `false`) to hide the top-menu Rotate button for fixed-orientation apps by default. Split `LauncherSwipeAnimation.kt` from `LauncherSwipeHook.kt` (uses async `ISwipePreviewCallback` on Kernel ≥ 89, falling back to sync `revealSwipeWindow` on older kernels), `SystemTaskQuery.kt` from `SystemTaskController.kt`, and `WindowLayout.kt` / `WindowPreview.kt` (`SnapshotBridgeView`) from `WindowScene.kt` / `WindowControls.kt`. Added `wide` orientation to `SwipeHandoff.kt` `HandoffKey`.
+- **Frame-rate release, producer pacing & clock alignment**: Added `onTaskStackChanged()` to `TaskStackListener.java`; added `producerFps(role, paused)`, `primaryCandidates(...)`, and `FrameRateOverrides.releaseForForeground(...)` to `FrameRatePolicy.kt`; updated `FrameRateController.kt` to coalesce task-stack callbacks and lift overrides promptly on `onTaskOutsideWindows`; unified `WindowSurfaceTexture.kt` monotonic timing on `System.nanoTime()` to match `Choreographer` frame timestamps with improved pause/resume detachment.
+- **Core & device tests**: Added `RotationPolicyTest`; expanded `FrameRatePolicyTest`, `SwipeArbiterTest`, `WindowRegistryTest`, `FrameRateControlTest`, `WindowSurfaceTextureTest`, and `DeviceSmokeTest`.
+
+### Companion App & UI (Build 95)
+
+- **Version & manifest**: Bumped `miniWindowVersion` to `1.2.0` and `miniWindowBuild` to `95` in `app/build.gradle.kts`. Added optional `INTERNET` and `REQUEST_INSTALL_PACKAGES` permissions plus `androidx.core.content.FileProvider` (`${applicationId}.update.fileprovider`, `@xml/update_file_paths`) in `AndroidManifest.xml`.
+- **In-app update subsystem**: Added `app/src/main/java/com/jiushuin/miniwindow/update/` (`AppUpdateManager.kt`, `UpdateParser.kt`) supporting dual-source checks (official website `miniwindow.jiushuin.com/download/` and GitHub Releases API), HTTPS host allowlisting (`miniwindow.jiushuin.com`, `github.com`, `api.github.com`, `*.githubusercontent.com`), package/version/`GET_SIGNING_CERTIFICATES` signature and lineage verification, cancel/retry downloads, and local cache cleanup. Updated `AboutScreen` with the website link and **Version** group (app version, running kernel, auto-check/auto-download toggles, update actions), added an update indicator dot on the `HomeScreen` **About** row, and added an install confirmation dialog in `MiniWindowApp` after background downloads finish. Added `AppUpdateTest` and `AppUpdateDeviceTest`.
+- **Dark mode & simplified layout settings**: Added `AppThemeMode` (`SYSTEM` / `DARK` / `LIGHT`) in `PlatformUtils.kt` and wired it through `AppearanceScreen`, `MainActivity`, `MiniWindowApp`, `BlurScaffold`, and `BlurMaterials` with system-bar appearance sync. Removed **Lock window orientation** and the standalone position/size reset from `WindowLayoutScreen`, replacing them with **Always show rotate button** and the unified bottom **Reset defaults** button (showing a local-only reset toast when the window service is offline).
+- **Notification bridge & sidebar improvements**: Preserved `original.actions` (inline replies, semantic actions, lock-screen auth) alongside **Open in window** in `NotificationBridgeService`. Added notification permission, **Window app notifications** channel (`IMPORTANCE_NONE`), and notification-listener checks with direct settings navigation in `SidebarNotificationScreen`. Updated `SidebarController` to rebuild the sidebar when display width, height, or `densityDpi` changes.
+
 ## V1.1.0 · Build 90 (Kernel 86)
 
 Consolidated technical summary relative to V1.0.0 (`d225fef`, tag `v1.0.0`).

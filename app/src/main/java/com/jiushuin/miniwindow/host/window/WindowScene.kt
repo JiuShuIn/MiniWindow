@@ -34,6 +34,7 @@ import com.jiushuin.miniwindow.core.FullscreenGeometry
 import com.jiushuin.miniwindow.core.WindowFrameRole
 import com.jiushuin.miniwindow.core.WindowGeometry
 import com.jiushuin.miniwindow.core.WindowOptions
+import com.jiushuin.miniwindow.core.producerFps
 import com.jiushuin.miniwindow.core.targetFps
 import com.jiushuin.miniwindow.host.hook.HostLog
 import com.jiushuin.miniwindow.host.hook.TaskMigrationHook
@@ -56,10 +57,7 @@ import com.jiushuin.miniwindow.host.runtime.active
 import com.jiushuin.miniwindow.host.runtime.hostTrace
 import com.jiushuin.miniwindow.host.runtime.normal
 import com.jiushuin.miniwindow.host.runtime.windowExpandCurve
-import com.jiushuin.miniwindow.platform.systemDimenPx
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -80,7 +78,7 @@ internal class WindowScene(
     private val directToMini: Boolean = false,
     private val anchorX: Int = -1,
     private val anchorY: Int = -1,
-    private val cascadeIndex: Int = 0,
+    cascadeIndex: Int = 0,
     private val initialLandscape: Boolean? = null,
     private val startHiddenForHandoff: Boolean = false,
     private val explicitBounds: Rect? = null
@@ -88,22 +86,19 @@ internal class WindowScene(
 
     /** Coordinates are physical pixels on the default display. */
     fun imeTarget(): Pair<Rect, Int>? {
-        if (!normal || displayHeight <= 0) return null
-        return getScreenBounds() to displayHeight
+        if (!normal || sizes.displayHeight <= 0) return null
+        return getScreenBounds() to sizes.displayHeight
     }
 
     companion object {
         private const val TAG = "WindowScene"
-
-        private const val VIRTUAL_DISPLAY_ROTATION_PORTRAIT = 1
-        private const val VIRTUAL_DISPLAY_ROTATION_LANDSCAPE = 0
 
         private const val MINI_TASK_MOVE_DELAY_MS = 120L
         private val EXPAND_INTERPOLATOR = PathInterpolator(0.2f, 0f, 0f, 1f)
     }
 
     private val context: Context = baseContext
-    private val density: Float = context.resources.displayMetrics.density
+    private var density: Float = context.resources.displayMetrics.density
     private val mainHandler = com.jiushuin.miniwindow.host.runtime.mainHandler
 
     // Programmatic immersive views
@@ -182,7 +177,7 @@ internal class WindowScene(
         if (!active || isExpandingToFullscreen) return
         if (startHiddenForHandoff) {
             turningSwipeHome?.let { home ->
-                val target = swipeBounds(home)
+                val target = sizes.swipeBounds(home)
                 positionAfterTurn(target.centerX(), target.centerY())
                 layoutSwipePreview(null)
             }
@@ -193,7 +188,7 @@ internal class WindowScene(
             if (!isMiniWindow && !isHidden) controls.revealHandles()
         }
         if (landscapeSwipe && fadeMs == 0L) {
-            snapshotBridgeView.settleLandscape(previewStatusTop, displayHeight, releaseOnEnd = true)
+            snapshotBridgeView.settleLandscape(previewStatusTop, sizes.displayHeight, releaseOnEnd = true)
         } else fadeOutSnapshotBridge(fadeMs)
         if (enterWideOnFrame) {
             cardContainer.animate().alpha(1f).scaleX(1f).scaleY(1f)
@@ -205,11 +200,12 @@ internal class WindowScene(
                 }.start()
         }
         updatePresentation()
+        if (presentationPaused) FrameRateController.reconcile()
         resumeLayout()
         WindowLaunchController.presented(this)
     }
 
-    fun frameRole(): WindowFrameRole = when {
+    private fun frameRole(): WindowFrameRole = when {
         !active || isExpandingToFullscreen || isPreparedForHandoff -> WindowFrameRole.BYPASS
         isHidden -> WindowFrameRole.HIDDEN
         isMiniWindow && miniTransition != null -> WindowFrameRole.BYPASS
@@ -218,16 +214,27 @@ internal class WindowScene(
         else -> WindowFrameRole.UNFOCUSED
     }
 
+    // isHidden changes at the beginning of the exit animation, while the card is still visible.
+    private val presentationPaused get() =
+        DisplayChangeObserver.screenOff || rootView.visibility != View.VISIBLE
+
+    fun producerRate(options: WindowOptions): Int =
+        options.producerFps(frameRole(), paused = hasLiveContent && presentationPaused)
+
     /** Visible windows keep their native buffer size while applying role-based frame pacing. */
     fun updatePresentation() {
         if (!active || !::firstFrame.isInitialized || !firstFrame.live) return
-        val paused = DisplayChangeObserver.screenOff || rootView.visibility != View.VISIBLE
+        val paused = presentationPaused
         val role = frameRole()
         val mini = role == WindowFrameRole.MINI
         if (android.os.Build.VERSION.SDK_INT >= 35) {
             // Keep a small, passively updating texture out of primary display rate selection.
-            val rate = if (mini) View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
-                else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            val rate = when {
+                paused || mini || role == WindowFrameRole.HIDDEN -> View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
+                (role == WindowFrameRole.FOCUSED || role == WindowFrameRole.UNFOCUSED) &&
+                    config.targetFps(role) == 0 -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                else -> View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            }
             if (textureView.requestedFrameRate.toBits() != rate.toBits()) textureView.requestedFrameRate = rate
         }
         fixedSurfaceTexture?.apply {
@@ -236,97 +243,31 @@ internal class WindowScene(
         }
     }
 
-    // Orientation & dimensions
-    private var screenRotation: Int =
-        AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-    private var lastLandscapeRotation = screenRotation
+    private val sizes = WindowLayout(context, initialLandscape, cascadeIndex)
+    private val realScreenWidth get() = sizes.viewport.width
+    private val realScreenHeight get() = sizes.viewport.height
     private val landscapeSwipe = startHiddenForHandoff && initialLandscape == true
     // Only the full-size preview can contain a status strip. The compact
     // task has no status bar, including its first layout during handoff.
     private var previewStatusTop = 0
-    private var virtualDisplayRotation: Int = when (initialLandscape) {
-        true -> VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
-        false -> VIRTUAL_DISPLAY_ROTATION_PORTRAIT
-        null -> if (screenRotation == Surface.ROTATION_0 || screenRotation == Surface.ROTATION_180) {
-            VIRTUAL_DISPLAY_ROTATION_PORTRAIT
-        } else {
-            VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
-        }
-    }
 
-    private var cachedViewport: WindowGeometry.Viewport? = null
-    private val viewport get() = cachedViewport ?: refreshDisplayMetricsCache()
-    private val realScreenWidth get() = viewport.width
-    private val realScreenHeight get() = viewport.height
-
-    private fun refreshDisplayMetricsCache(): WindowGeometry.Viewport {
-        val b = resolveRealDisplayBounds()
-        val isPortrait = screenIsPortrait()
-        val width = if (isPortrait) min(b.width(), b.height()) else max(b.width(), b.height())
-        val height = if (isPortrait) max(b.width(), b.height()) else min(b.width(), b.height())
-        val current = WindowGeometry.Viewport(width, height, density, statusBarHeightPx, navBarHeightPx, topPillHeightPx)
-        cachedViewport = current.takeIf { width > 0 && height > 0 }
-        cornerFraction = WindowGeometry.cornerFraction(width, height, density)
-        return current
-    }
-
-    private fun resolveRealDisplayBounds(): Rect {
-        val bounds = runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.bounds }.getOrNull()
-        if (bounds != null && !bounds.isEmpty) return bounds
-        val size = android.graphics.Point()
-        val displayOk = runCatching {
-            @Suppress("DEPRECATION")
-            AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
-            size.x > 0 && size.y > 0
-        }.getOrDefault(false)
-        if (displayOk) {
-            return Rect(0, 0, size.x, size.y)
-        }
-        val dm = context.resources.displayMetrics
-        return Rect(0, 0, dm.widthPixels, dm.heightPixels)
-    }
-
-    private val topPillHeightPx: Int = (28f * density).roundToInt()
-    private val statusBarHeightPx: Int = context.systemDimenPx("status_bar_height", 32f)
-    private val navBarHeightPx: Int = context.systemDimenPx("navigation_bar_height", 24f)
-    private val miniScreenPaddingX: Int = (14f * density).roundToInt()
-    private val miniScreenPaddingY: Int = (96f * density).roundToInt()
-
-    private var displayWidth = 0
-    @Volatile
-    private var displayHeight = 0
-    private var displayDpi = 320
-
-    private var normalWidth = 0
-    private var normalHeight = 0
-    private var savedNormalX = 0
-    private var savedNormalY = 0
-    private var savedNormalW = 0
-    private var savedNormalH = 0
-
-    private var miniWidth = 0
-    private var miniHeight = 0
     private class MiniDockPosition(var onLeft: Boolean = false, var atTop: Boolean = true)
     private val miniDockPosition = MiniDockPosition()
     private var miniPosition = intArrayOf(-1, -1)
 
-    private var cornerFraction = 0f
     private var outlineRadiusPx = 0f
-
-    private fun radius(w: Int, h: Int) =
-        WindowGeometry.radius(w.toFloat(), h.toFloat(), cornerFraction)
 
     private val touchMatrix = Matrix()
     private var springAnim: SpringAnimator? = null
 
     fun screenTurned(rotation: Int) {
-        if (screenRotation == rotation || isDestroyed) return
-        val portrait = screenIsPortrait()
-        if (!portrait) lastLandscapeRotation = screenRotation
-        screenRotation = rotation
-        if (portrait == screenIsPortrait()) return
+        if (sizes.screenRotation == rotation || isDestroyed) return
+        val portrait = sizes.screenIsPortrait()
+        if (!portrait) sizes.lastLandscapeRotation = sizes.screenRotation
+        sizes.screenRotation = rotation
+        if (portrait == sizes.screenIsPortrait()) return
         if (!isExpandingToFullscreen) onScreenOrientationChanged()
-        else if (screenIsPortrait() || expansion?.awaitingLandscape != true) {
+        else if (sizes.screenIsPortrait() || expansion?.awaitingLandscape != true) {
             session.cancelCapture()
             expansion?.complete()
         }
@@ -336,17 +277,20 @@ internal class WindowScene(
         runCatching {
             DisplayChangeObserver.watch(this)
             hostTrace("MiniWindow.buildViews") {
-                initConfig()
+                sizes.initConfig(config)
                 buildViews()
             }
             firstFrame = SwipeWindowTransition(
                 cardContainer, textureView, startHiddenForHandoff,
-                waitingForTask = { WindowRuntime.hasPendingMove(taskId) },
+                waitingForTask = { pendingTaskMoveRetryRunnable != null || WindowRuntime.hasPendingMove(taskId) },
                 onReady = ::showLiveContent,
                 recoverTask = { WindowRuntime.recoverTask(this) },
                 onEmpty = { if (active && !isExpandingToFullscreen) realDestroy() },
                 wideTargetDrawn = if (landscapeSwipe) {
                     { SystemTaskController.taskDrawnOnDisplay(taskId, displayId, expectWide = true) }
+                } else null,
+                portraitTargetDrawn = if (!landscapeSwipe && taskId > 0) {
+                    { SystemTaskController.taskDrawnOnDisplay(taskId, displayId) }
                 } else null,
             )
             if (directToMini) initWindowAsMini() else initWindowNormal()
@@ -354,58 +298,6 @@ internal class WindowScene(
             HostLog.e("MiniWindow could not attach its root", it)
             realDestroy()
         }
-    }
-
-    private fun screenIsPortrait(): Boolean =
-        screenRotation == Surface.ROTATION_0 || screenRotation == Surface.ROTATION_180
-
-    private fun contentAspectRatio(): Float =
-        displayWidth.toFloat() / displayHeight.toFloat().coerceAtLeast(1f)
-
-    private fun initConfig() {
-        refreshDisplayMetricsCache()
-        displayDpi = if (config.dpi > 100) config.dpi else context.resources.displayMetrics.densityDpi
-        val shortSide = min(realScreenWidth, realScreenHeight)
-        val longSide = (shortSide / WindowGeometry.PORTRAIT_ASPECT).roundToInt()
-        if (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE) {
-            displayWidth = longSide
-            displayHeight = shortSide
-        } else {
-            displayWidth = shortSide
-            displayHeight = longSide
-        }
-        initMiniSize()
-        computeInitialNormalSize()
-    }
-
-    private fun initMiniSize() {
-        val factor = config.miniatureScale.coerceIn(0.14f, 0.45f)
-        val ratio = contentAspectRatio()
-        val base = if (screenIsPortrait()) realScreenHeight else realScreenWidth
-        if (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE) {
-            miniWidth = (base * factor).roundToInt().coerceAtLeast((140f * density).roundToInt())
-            miniHeight = (miniWidth / ratio).roundToInt().coerceAtLeast((88f * density).roundToInt())
-        } else {
-            miniHeight = (base * factor).roundToInt().coerceAtLeast((156f * density).roundToInt())
-            miniWidth = (miniHeight * ratio).roundToInt().coerceAtLeast((92f * density).roundToInt())
-        }
-    }
-
-    private fun computeInitialNormalSize() {
-        val wide = virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
-        val preferred = if (!wide && screenIsPortrait()) WindowRuntime.preferredPortraitWidthPx else 0
-        val size = WindowGeometry.initialSize(realScreenWidth, realScreenHeight, density, wide, config, preferred)
-        normalWidth = size.width
-        normalHeight = size.height
-    }
-
-    private fun computeCascadeLp(w: Int, h: Int): IntArray {
-        val xOffsets = intArrayOf(0, -1, 1, -2)
-        val yOffsets = intArrayOf(0, -1, 1, 2)
-        val idx = cascadeIndex.coerceAtLeast(0) % 4
-        val ax = (realScreenWidth / 2f + xOffsets[idx] * 22f * density).roundToInt()
-        val ay = (realScreenHeight * 0.46f + yOffsets[idx] * 26f * density).roundToInt()
-        return viewport.clampLaunchAnchor(ax, ay, w, h)
     }
 
     private fun buildViews() {
@@ -423,7 +315,7 @@ internal class WindowScene(
             }
         }
 
-        outlineRadiusPx = radius(normalWidth, normalHeight)
+        outlineRadiusPx = sizes.radius(sizes.normalWidth, sizes.normalHeight)
         cardContainer = WindowCard(context).apply {
             setBackgroundColor(WindowChromeTheme.CARD_BG)
             elevation = 0f
@@ -438,7 +330,7 @@ internal class WindowScene(
         }
 
         // 100% full-bleed TextureView (zero top/bottom opaque bar margins)
-        val fixedSt = WindowSurfaceTexture(displayWidth, displayHeight)
+        val fixedSt = WindowSurfaceTexture(sizes.displayWidth, sizes.displayHeight)
         fixedSurfaceTexture = fixedSt
         textureView = TextureView(context).apply {
             alpha = 0f
@@ -453,7 +345,7 @@ internal class WindowScene(
                 override fun onViewDetachedFromWindow(v: View) = Unit
             })
         }
-        snapshotBridgeView = SnapshotBridgeView(context, contentAspectRatio()).apply {
+        snapshotBridgeView = SnapshotBridgeView(context, sizes.contentAspectRatio()).apply {
             visibility = View.GONE
             alpha = 0f
         }
@@ -472,7 +364,7 @@ internal class WindowScene(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        controls = WindowControls(cardContainer, topPillHeightPx, normalWidth, outlineRadiusPx, ::onWindowAction)
+        controls = WindowControls(cardContainer, sizes.topPillHeightPx, sizes.normalWidth, outlineRadiusPx, ::onWindowAction)
 
         rootView.addView(
             cardContainer,
@@ -508,7 +400,7 @@ internal class WindowScene(
             }
             return
         }
-        refreshDisplayMetricsCache()
+        sizes.refreshDisplayMetricsCache()
         val curW = windowLayoutParams.width.coerceAtLeast(1)
         val curH = windowLayoutParams.height.coerceAtLeast(1)
         val curLeft = realScreenWidth / 2f + windowLayoutParams.x - curW / 2f
@@ -523,18 +415,12 @@ internal class WindowScene(
         inInteractiveStage = true
         stageBaseW = curW
         stageBaseH = curH
-        stageVisLeft = visLeft
-        stageVisTop = visTop
-        stageVisW = visW
-        stageVisH = visH
 
         cardContainer.layoutParams = FrameLayout.LayoutParams(
             stageBaseW,
             stageBaseH,
             Gravity.TOP or physicalLeftGravity()
         )
-        cardContainer.pivotX = 0f
-        cardContainer.pivotY = 0f
         applyStageTransform(visLeft, visTop, visW, visH, cardAlpha = cardContainer.alpha)
 
         windowLayoutParams.width = realScreenWidth
@@ -545,6 +431,26 @@ internal class WindowScene(
             windowLayoutParams.flags = windowLayoutParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         }
         safeUpdateLayout(rootView, windowLayoutParams)
+    }
+
+    // Pointer moves and docking springs often change only position. Stage entry, rotation
+    // and mode changes still establish the pivot, inverse scale and chrome explicitly.
+    private fun moveStage(
+        left: Float, top: Float, width: Float, height: Float, cardAlpha: Float = cardContainer.alpha,
+    ) {
+        if (width != stageVisW || height != stageVisH) {
+            applyStageTransform(left, top, width, height, cardAlpha)
+            return
+        }
+        translateStage(left, top, cardAlpha)
+    }
+
+    private fun translateStage(left: Float, top: Float, alpha: Float) {
+        stageVisLeft = left
+        stageVisTop = top
+        cardContainer.translationX = left
+        cardContainer.translationY = top
+        if (cardContainer.alpha != alpha) cardContainer.alpha = alpha
     }
 
     private fun applyStageTransform(
@@ -563,22 +469,16 @@ internal class WindowScene(
         val sx = safeW / baseW
         val sy = safeH / baseH
 
-        stageVisLeft = visLeft
-        stageVisTop = visTop
         stageVisW = safeW
         stageVisH = safeH
 
         cardContainer.pivotX = 0f
         cardContainer.pivotY = 0f
-        cardContainer.translationX = visLeft
-        cardContainer.translationY = visTop
+        translateStage(visLeft, visTop, cardAlpha)
         cardContainer.scaleX = sx
         cardContainer.scaleY = sy
-        if (cardContainer.alpha != cardAlpha) {
-            cardContainer.alpha = cardAlpha
-        }
         controls.applyInverseScale(sx, sy)
-        setVisualCornerRadius(WindowGeometry.radius(safeW, safeH, cornerFraction), sx)
+        setVisualCornerRadius(WindowGeometry.radius(safeW, safeH, sizes.cornerFraction), sx)
     }
 
     private fun exitInteractiveStage(
@@ -622,46 +522,16 @@ internal class WindowScene(
         windowLayoutParams.y = finalLpY
         controls.updateTopPillWidth(safeW)
         updateChromeStyle()
-        fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
+        fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
         safeUpdateLayout(rootView, windowLayoutParams)
         resumeLayout()
     }
 
     private fun initWindowNormal() {
-        val pos = if (explicitBounds != null && !explicitBounds.isEmpty) {
-            val initial = swipeBounds(explicitBounds)
-            val ew = (initial.width() / 2) * 2
-            val eh = (initial.height() / 2) * 2
-            normalWidth = ew.coerceAtLeast(2)
-            normalHeight = eh.coerceAtLeast(2)
-            intArrayOf(
-                (initial.centerX() - realScreenWidth / 2f).roundToInt(),
-                (initial.centerY() - realScreenHeight / 2f).roundToInt()
-            )
-        } else if (anchorX >= 0 && anchorY >= 0) {
-            val mappedAnchorX: Int
-            val mappedAnchorY: Int
-            if (initialLandscape == true && screenIsPortrait() &&
-                (anchorX > realScreenWidth || anchorY <= min(realScreenWidth, realScreenHeight))
-            ) {
-                val srcW = max(realScreenWidth, realScreenHeight).coerceAtLeast(1)
-                val srcH = min(realScreenWidth, realScreenHeight).coerceAtLeast(1)
-                mappedAnchorX = (anchorX.toFloat() / srcW * realScreenWidth).roundToInt()
-                mappedAnchorY = (anchorY.toFloat() / srcH * realScreenHeight).roundToInt()
-            } else {
-                mappedAnchorX = anchorX
-                mappedAnchorY = anchorY
-            }
-            viewport.clampLaunchAnchor(mappedAnchorX, mappedAnchorY, normalWidth, normalHeight)
-        } else {
-            computeCascadeLp(normalWidth, normalHeight)
-        }
-        savedNormalX = pos[0]
-        savedNormalY = pos[1]
-        savedNormalW = normalWidth
-        savedNormalH = normalHeight
+        val pos = sizes.initialPosition(explicitBounds, anchorX, anchorY)
+        sizes.saveNormal(pos[0], pos[1])
 
-        windowLayoutParams = buildBaseLayoutParams(normalWidth, normalHeight, pos[0], pos[1])
+        windowLayoutParams = buildBaseLayoutParams(sizes.normalWidth, sizes.normalHeight, pos[0], pos[1])
         if (startHiddenForHandoff) {
             isFocusedWindow = false
             layoutSwipePreview(explicitBounds)
@@ -689,7 +559,7 @@ internal class WindowScene(
         val fromGesture = anchorX >= 0 && anchorY >= 0
         // Let a direct landscape launch draw at least one submitted task
         // frame before scaling in. An empty display must not be visible.
-        enterWideOnFrame = !fromGesture && displayWidth > displayHeight
+        enterWideOnFrame = !fromGesture && sizes.displayWidth > sizes.displayHeight
         if (fromGesture) {
             cardContainer.alpha = 1f
             cardContainer.scaleX = 1f
@@ -752,21 +622,18 @@ internal class WindowScene(
     }
 
     private fun initWindowAsMini() {
-        screenRotation = AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: screenRotation
+        sizes.screenRotation = AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: sizes.screenRotation
         val preferLeft = miniDockPosition.onLeft
-        val preferredY = if (miniDockPosition.atTop) miniTopY() else miniBottomY()
+        val preferredY = if (miniDockPosition.atTop) sizes.miniTopY() else sizes.miniBottomY()
         isFocusedWindow = false
         isMiniWindow = true
         val location = resolveMiniSlot(preferLeft, preferredY)
         miniPosition = location.copyOf()
 
-        val pos = computeCascadeLp(normalWidth, normalHeight)
-        savedNormalX = pos[0]
-        savedNormalY = pos[1]
-        savedNormalW = normalWidth
-        savedNormalH = normalHeight
+        val pos = sizes.cascadePosition()
+        sizes.saveNormal(pos[0], pos[1])
 
-        windowLayoutParams = buildBaseLayoutParams(miniWidth, miniHeight, location[0], location[1])
+        windowLayoutParams = buildBaseLayoutParams(sizes.miniWidth, sizes.miniHeight, location[0], location[1])
         applyControlMode()
         textureView.setOnTouchListener(miniTouchListener)
         registerRoot()
@@ -821,11 +688,11 @@ internal class WindowScene(
     private fun updateChromeStyle() {
         controls.topPill.setFocusedState(isFocusedWindow)
         if (inInteractiveStage) {
-            setVisualCornerRadius(WindowGeometry.radius(stageVisW, stageVisH, cornerFraction))
+            setVisualCornerRadius(WindowGeometry.radius(stageVisW, stageVisH, sizes.cornerFraction))
         } else if (turningSwipeHome != null) {
-            setVisualCornerRadius(radius(normalWidth, normalHeight), 1f)
+            setVisualCornerRadius(sizes.radius(sizes.normalWidth, sizes.normalHeight), 1f)
         } else {
-            setVisualCornerRadius(radius(windowLayoutParams.width, windowLayoutParams.height), 1f)
+            setVisualCornerRadius(sizes.radius(windowLayoutParams.width, windowLayoutParams.height), 1f)
         }
     }
 
@@ -853,8 +720,40 @@ internal class WindowScene(
         deferredOptions?.let { applyRuntimeConfig(it, deferredReset) }
     }
 
+    private var metricsPending = false
+    private val applyMetrics = Runnable { if (metricsPending) screenMetricsChanged() }
+
+    fun screenMetricsChanged() {
+        if (!active || isExpandingToFullscreen) return
+        metricsPending = true
+        if (!hasLiveContent || inInteractiveStage || isAnimating || revealingMini ||
+            turningSwipeHome != null || rotationTransition != null
+        ) return
+        metricsPending = false
+        val previous = getScreenBounds()
+        val old = sizes.viewport
+        session.cancelCapture()
+        controls.hidePopupMenu(immediate = true)
+        sizes.initConfig(config)
+        val currentDensity = context.resources.displayMetrics.density
+        if (density != currentDensity) {
+            density = currentDensity
+            controls.updateDensity(sizes.topPillHeightPx)
+            dragFeedback?.cancel()
+            dragFeedback = null
+            if (!isMiniWindow) attachNormalTouchHandlers()
+        }
+        fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
+            ?: textureView.surfaceTexture?.setDefaultBufferSize(sizes.displayWidth, sizes.displayHeight)
+        session.resize(sizes.displayWidth, sizes.displayHeight, sizes.displayDpi)
+        val cx = (previous.exactCenterX() * realScreenWidth / old.width.coerceAtLeast(1)).roundToInt()
+        val cy = (previous.exactCenterY() * realScreenHeight / old.height.coerceAtLeast(1)).roundToInt()
+        placeAfterTurn(positionAfterTurn(cx, cy))
+    }
+
     private fun resumeLayout() {
         if (!active || isExpandingToFullscreen || isPreparedForHandoff || inInteractiveStage || isAnimating) return
+        if (metricsPending && !mainHandler.hasCallbacks(applyMetrics)) mainHandler.post(applyMetrics)
         if (deferredOptions != null && !mainHandler.hasCallbacks(applyDeferredOptions)) {
             mainHandler.post(applyDeferredOptions)
         }
@@ -884,52 +783,46 @@ internal class WindowScene(
         if (fpsChanged) updatePresentation()
         if (!layoutChanged) return
         val resolvedDpi = next.dpi.takeIf { it > 0 } ?: context.resources.displayMetrics.densityDpi
-        if (resolvedDpi != displayDpi) {
-            displayDpi = resolvedDpi
-            session.resize(displayWidth, displayHeight, displayDpi)
-            fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
+        if (resolvedDpi != sizes.displayDpi) {
+            sizes.displayDpi = resolvedDpi
+            session.resize(sizes.displayWidth, sizes.displayHeight, sizes.displayDpi)
+            fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
         }
 
         if (floatSizeChanged) {
-            initMiniSize()
+            sizes.initMiniSize(config)
         }
         if (sizeChanged) {
-            computeInitialNormalSize()
+            sizes.computeInitialNormalSize(config)
         }
 
         if (isMiniWindow || isHidden) {
             if (sizeChanged) {
-                val clampedSaved = viewport.clampDragOffset(savedNormalX, savedNormalY, normalWidth, normalHeight)
-                savedNormalW = normalWidth
-                savedNormalH = normalHeight
-                savedNormalX = clampedSaved[0]
-                savedNormalY = clampedSaved[1]
+                val clampedSaved = sizes.viewport.clampDragOffset(sizes.savedNormalX, sizes.savedNormalY, sizes.normalWidth, sizes.normalHeight)
+                sizes.saveNormal(clampedSaved[0], clampedSaved[1])
             }
             if (floatSizeChanged && !isHidden) {
-                val norm = normalizeMiniLocation(getMiniLocation())
+                val norm = sizes.normalizeMiniLocation(getMiniLocation())
                 val target = resolveMiniSlot(miniDockPosition.onLeft, norm[1])
                 miniPosition = target.copyOf()
-                windowLayoutParams.width = miniWidth
-                windowLayoutParams.height = miniHeight
+                windowLayoutParams.width = sizes.miniWidth
+                windowLayoutParams.height = sizes.miniHeight
                 windowLayoutParams.x = target[0]
                 windowLayoutParams.y = target[1]
                 updateChromeStyle()
-                fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
+                fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
                 applyDimPolicy(updateNow = true)
             }
         } else if (sizeChanged) {
-            val clamped = viewport.clampDragOffset(windowLayoutParams.x, windowLayoutParams.y, normalWidth, normalHeight)
-            windowLayoutParams.width = normalWidth
-            windowLayoutParams.height = normalHeight
+            val clamped = sizes.viewport.clampDragOffset(windowLayoutParams.x, windowLayoutParams.y, sizes.normalWidth, sizes.normalHeight)
+            windowLayoutParams.width = sizes.normalWidth
+            windowLayoutParams.height = sizes.normalHeight
             windowLayoutParams.x = clamped[0]
             windowLayoutParams.y = clamped[1]
-            savedNormalW = normalWidth
-            savedNormalH = normalHeight
-            savedNormalX = clamped[0]
-            savedNormalY = clamped[1]
-            controls.updateTopPillWidth(normalWidth)
+            sizes.saveNormal(clamped[0], clamped[1])
+            controls.updateTopPillWidth(sizes.normalWidth)
             updateChromeStyle()
-            fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
+            fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
             applyDimPolicy(updateNow = true)
         } else if (dimChanged) {
             applyDimPolicy(updateNow = true)
@@ -955,7 +848,7 @@ internal class WindowScene(
     }
 
     fun getScreenBounds(): Rect {
-        turningSwipeHome?.let { return swipeBounds(it) }
+        turningSwipeHome?.let { return sizes.swipeBounds(it) }
         if (inInteractiveStage && stageVisW > 0f && stageVisH > 0f) {
             val left = stageVisLeft.roundToInt()
             val top = stageVisTop.roundToInt()
@@ -968,14 +861,14 @@ internal class WindowScene(
 
     private fun getMiniLocation(): IntArray {
         if (isHidden) {
-            return intArrayOf(miniEdgeX(miniDockPosition.onLeft), windowLayoutParams.y)
+            return intArrayOf(sizes.miniEdgeX(miniDockPosition.onLeft), windowLayoutParams.y)
         }
         return intArrayOf(windowLayoutParams.x, windowLayoutParams.y)
     }
 
     fun getMiniSlotMetrics(): Triple<Boolean, Int, Int> {
         val targetY = miniPosition[1].takeIf { it != -1 } ?: windowLayoutParams.y
-        return Triple(miniDockPosition.onLeft, targetY, miniHeight)
+        return Triple(miniDockPosition.onLeft, targetY, sizes.miniHeight)
     }
 
     private fun resolveMiniSlot(preferLeft: Boolean, preferredY: Int): IntArray {
@@ -983,19 +876,19 @@ internal class WindowScene(
             requester = this,
             preferLeft = preferLeft,
             preferredY = preferredY,
-            reqHeight = miniHeight,
-            minY = miniTopY(),
-            maxY = miniBottomY()
+            reqHeight = sizes.miniHeight,
+            minY = sizes.miniTopY(),
+            maxY = sizes.miniBottomY()
         )
         miniDockPosition.onLeft = resolvedLeft
         miniDockPosition.atTop = resolvedY <= 0
-        return intArrayOf(miniEdgeX(resolvedLeft), resolvedY)
+        return intArrayOf(sizes.miniEdgeX(resolvedLeft), resolvedY)
     }
 
     fun syncHiddenDockState(onLeft: Boolean, dockY: Int) {
         miniDockPosition.onLeft = onLeft
         miniDockPosition.atTop = dockY <= 0
-        miniPosition[0] = miniEdgeX(onLeft)
+        miniPosition[0] = sizes.miniEdgeX(onLeft)
         miniPosition[1] = dockY
         if (isHidden && !isDestroyed) {
             windowLayoutParams.x = miniPosition[0]
@@ -1017,17 +910,18 @@ internal class WindowScene(
         applyControlMode()
         textureView.setOnTouchListener(miniTouchListener)
         // The capsule can be tapped while the host still covers the screen.
-        exitInteractiveStage(miniWidth, miniHeight, target[0], target[1])
+        exitInteractiveStage(sizes.miniWidth, sizes.miniHeight, target[0], target[1])
 
-        val startTx = if (resolvedLeft) -miniWidth * 0.82f else miniWidth * 0.82f
-        cardContainer.pivotX = miniWidth / 2f
-        cardContainer.pivotY = miniHeight / 2f
+        val startTx = if (resolvedLeft) -sizes.miniWidth * 0.82f else sizes.miniWidth * 0.82f
+        cardContainer.pivotX = sizes.miniWidth / 2f
+        cardContainer.pivotY = sizes.miniHeight / 2f
         cardContainer.scaleX = 0.90f
         cardContainer.scaleY = 0.90f
         cardContainer.alpha = 0.35f
         cardContainer.translationX = startTx
         cardContainer.translationY = 0f
         rootView.visibility = View.VISIBLE
+        FrameRateController.reconcile(immediate = true)
         updatePresentation()
         textureView.invalidate()
         revealingMini = true
@@ -1053,6 +947,7 @@ internal class WindowScene(
         cardContainer.alpha = 1f
         cardContainer.translationX = 0f
         cardContainer.translationY = 0f
+        if (metricsPending) resumeLayout()
     }
 
     private fun moveToAnchor(ax: Int, ay: Int) {
@@ -1061,9 +956,9 @@ internal class WindowScene(
         val curBounds = getScreenBounds()
         val targetW = curBounds.width().coerceAtLeast(2)
         val targetH = curBounds.height().coerceAtLeast(2)
-        val clamped = viewport.clampLaunchAnchor(ax, ay, targetW, targetH)
-        savedNormalX = clamped[0]
-        savedNormalY = clamped[1]
+        val clamped = sizes.viewport.clampLaunchAnchor(ax, ay, targetW, targetH)
+        sizes.savedNormalX = clamped[0]
+        sizes.savedNormalY = clamped[1]
         val startCx = curBounds.exactCenterX() - realScreenWidth / 2f
         val startCy = curBounds.exactCenterY() - realScreenHeight / 2f
         if (abs(clamped[0] - startCx) < 1f && abs(clamped[1] - startCy) < 1f) {
@@ -1080,14 +975,14 @@ internal class WindowScene(
                 if (!inInteractiveStage) return@SpringAnimator
                 val left = realScreenWidth / 2f + sx - targetW / 2f
                 val top = realScreenHeight / 2f + sy - targetH / 2f
-                applyStageTransform(left, top, targetW.toFloat(), targetH.toFloat())
+                moveStage(left, top, targetW.toFloat(), targetH.toFloat())
             },
             onEnd = {
                 springAnim = null
                 if (!isDestroyed && !isClosing && inInteractiveStage) {
                     exitInteractiveStage(targetW, targetH, clamped[0], clamped[1], touchable = true)
-                    savedNormalX = clamped[0]
-                    savedNormalY = clamped[1]
+                    sizes.savedNormalX = clamped[0]
+                    sizes.savedNormalY = clamped[1]
                 }
             }
         ).also {
@@ -1140,7 +1035,7 @@ internal class WindowScene(
     }
 
     private fun setupTopPillTouch() {
-        val drag = TopDrag(context, density, statusBarHeightPx, navBarHeightPx, topPillHeightPx)
+        val drag = TopDrag(context, density, sizes.statusBarHeightPx, sizes.navBarHeightPx, sizes.topPillHeightPx)
         var startLpX = 0
         var startLpY = 0
         var doubleTapHandled = false
@@ -1148,15 +1043,15 @@ internal class WindowScene(
         val feedback = DragFeedbackMotion(EXPAND_INTERPOLATOR) {
             if (!inInteractiveStage || drag.width <= 0 || drag.height <= 0) return@DragFeedbackMotion
             drag.render(realScreenWidth, realScreenHeight, topExpandFactor, bottomCloseFactor) { x, y, w, h, alpha ->
-                applyStageTransform(x, y, w, h, cardAlpha = alpha)
+                moveStage(x, y, w, h, cardAlpha = alpha)
             }
         }
         dragFeedback = feedback
 
         fun settleDragToStageExit(targetLpX: Int, targetLpY: Int) {
             if (!inInteractiveStage || drag.width <= 0 || drag.height <= 0) {
-                savedNormalX = targetLpX
-                savedNormalY = targetLpY
+                sizes.savedNormalX = targetLpX
+                sizes.savedNormalY = targetLpY
                 return
             }
             val fromLeft = stageVisLeft
@@ -1172,10 +1067,7 @@ internal class WindowScene(
                 abs(fromW - toW) < 1f && abs(fromH - toH) < 1f && abs(fromAlpha - 1f) < 0.01f
             ) {
                 exitInteractiveStage(drag.width, drag.height, targetLpX, targetLpY, touchable = true)
-                savedNormalW = drag.width
-                savedNormalH = drag.height
-                savedNormalX = targetLpX
-                savedNormalY = targetLpY
+                sizes.saveNormal(targetLpX, targetLpY, drag.width, drag.height)
                 return
             }
             stageSettleAnim?.cancel()
@@ -1195,10 +1087,7 @@ internal class WindowScene(
                 onFinish = {
                     if (!isDestroyed && !isClosing && inInteractiveStage) {
                         exitInteractiveStage(drag.width, drag.height, targetLpX, targetLpY, touchable = true)
-                        savedNormalW = drag.width
-                        savedNormalH = drag.height
-                        savedNormalX = targetLpX
-                        savedNormalY = targetLpY
+                        sizes.saveNormal(targetLpX, targetLpY, drag.width, drag.height)
                     }
                 },
             )
@@ -1237,7 +1126,7 @@ internal class WindowScene(
         }
 
         fun settleTopDrag() {
-            val clamped = viewport.clampDragOffset(
+            val clamped = sizes.viewport.clampDragOffset(
                 (drag.centerX - realScreenWidth / 2f).roundToInt(),
                 (drag.top + drag.height / 2f - realScreenHeight / 2f).roundToInt(),
                 drag.width, drag.height
@@ -1259,7 +1148,7 @@ internal class WindowScene(
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (!isMiniWindow && !isHidden && !isAnimating && !isClosing && !isDestroyed) {
-                    controls.togglePopupMenu()
+                    controls.togglePopupMenu(::shouldShowRotateAction)
                 }
                 return true
             }
@@ -1344,8 +1233,8 @@ internal class WindowScene(
                     when (released) {
                         DragZone.FULLSCREEN -> {
                             if (drag.width > 0 && drag.height > 0) {
-                                savedNormalW = drag.width
-                                savedNormalH = drag.height
+                                sizes.savedNormalW = drag.width
+                                sizes.savedNormalH = drag.height
                             }
                             isExpandingToFullscreen = true
                             isAnimating = true
@@ -1371,7 +1260,7 @@ internal class WindowScene(
     }
 
     private fun setupCornerHandleTouch(handle: CornerArcHandleView, isLeft: Boolean) {
-        val resize = CornerResize(isLeft, density, statusBarHeightPx, navBarHeightPx)
+        val resize = CornerResize(isLeft, density, sizes.statusBarHeightPx, sizes.navBarHeightPx)
         var zone = DragZone.NONE
         var startLpX = 0
         var startLpY = 0
@@ -1388,19 +1277,16 @@ internal class WindowScene(
             val sidePad = 8f * density
             val toLeft = finalLeft.coerceIn(sidePad, (realScreenWidth - sidePad - safeW).coerceAtLeast(sidePad))
             val toTop = finalTop.coerceIn(
-                statusBarHeightPx.toFloat(),
-                (realScreenHeight - navBarHeightPx - 4f * density - safeH).coerceAtLeast(statusBarHeightPx.toFloat())
+                sizes.statusBarHeightPx.toFloat(),
+                (realScreenHeight - sizes.navBarHeightPx - 4f * density - safeH).coerceAtLeast(sizes.statusBarHeightPx.toFloat())
             )
             val toLpX = (toLeft + safeW / 2f - realScreenWidth / 2f).roundToInt()
             val toLpY = (toTop + safeH / 2f - realScreenHeight / 2f).roundToInt()
-            normalWidth = safeW
-            normalHeight = safeH
-            savedNormalW = safeW
-            savedNormalH = safeH
-            savedNormalX = toLpX
-            savedNormalY = toLpY
-            if (screenIsPortrait() && virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_PORTRAIT) {
-                WindowRuntime.preferredPortraitWidthPx = normalWidth
+            sizes.normalWidth = safeW
+            sizes.normalHeight = safeH
+            sizes.saveNormal(toLpX, toLpY)
+            if (sizes.screenIsPortrait() && !sizes.taskLandscape) {
+                WindowRuntime.preferredPortraitWidthPx = sizes.normalWidth
             }
             if (!inInteractiveStage) return
             val fromLeft = stageVisLeft
@@ -1436,7 +1322,7 @@ internal class WindowScene(
 
         fun finishInterruptedResize(width: Float, top: Float) {
             controls.resetCorners()
-            val ratio = contentAspectRatio()
+            val ratio = sizes.contentAspectRatio()
             resize.limits(realScreenWidth, realScreenHeight, ratio)
             val w = width.roundToInt().coerceIn(resize.minWidth, resize.maxWidth)
             val h = (w / ratio).roundToInt().coerceAtMost(resize.maxHeight)
@@ -1472,7 +1358,7 @@ internal class WindowScene(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!resize.containsPointer(event)) return@setOnTouchListener true
-                    applyZoneFeedback(resize.update(event, realScreenWidth, realScreenHeight, contentAspectRatio()))
+                    applyZoneFeedback(resize.update(event, realScreenWidth, realScreenHeight, sizes.contentAspectRatio()))
                     applyStageTransform(resize.left, resize.top, resize.width, resize.height)
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
@@ -1482,7 +1368,7 @@ internal class WindowScene(
                     if (!resize.active) return@setOnTouchListener true
                     resize.finish()
 
-                    val ratio = contentAspectRatio()
+                    val ratio = sizes.contentAspectRatio()
                     resize.limits(realScreenWidth, realScreenHeight, ratio)
                     val minW = resize.minWidth
                     val maxEffectiveW = resize.maxWidth
@@ -1501,8 +1387,8 @@ internal class WindowScene(
                         }
                         DragZone.FULLSCREEN -> {
                             controls.resetCorners()
-                            savedNormalW = maxEffectiveW
-                            savedNormalH = maxEffectiveH
+                            sizes.savedNormalW = maxEffectiveW
+                            sizes.savedNormalH = maxEffectiveH
                             isExpandingToFullscreen = true
                             isAnimating = true
                             startSurfaceControlledExpand()
@@ -1619,22 +1505,22 @@ internal class WindowScene(
         val startCenterX = curBounds.exactCenterX() - realScreenWidth / 2f
         val startCenterY = curBounds.exactCenterY() - realScreenHeight / 2f
 
-        savedNormalX = if (preserveNormalX != Int.MIN_VALUE) preserveNormalX else (startCenterX).roundToInt()
-        savedNormalY = if (preserveNormalY != Int.MIN_VALUE) preserveNormalY else (curBounds.exactCenterY() - realScreenHeight / 2f).roundToInt()
-        savedNormalW = if (preserveNormalW > 0) preserveNormalW else curBounds.width().coerceAtLeast(2)
-        savedNormalH = if (preserveNormalH > 0) preserveNormalH else curBounds.height().coerceAtLeast(2)
+        sizes.savedNormalX = if (preserveNormalX != Int.MIN_VALUE) preserveNormalX else (startCenterX).roundToInt()
+        sizes.savedNormalY = if (preserveNormalY != Int.MIN_VALUE) preserveNormalY else (curBounds.exactCenterY() - realScreenHeight / 2f).roundToInt()
+        sizes.savedNormalW = if (preserveNormalW > 0) preserveNormalW else curBounds.width().coerceAtLeast(2)
+        sizes.savedNormalH = if (preserveNormalH > 0) preserveNormalH else curBounds.height().coerceAtLeast(2)
 
         val onLeft = dockOnLeft ?: (startCenterX <= 0f)
         val preferredY = if (MiniDrag.flingToEdge(initialVy)) {
-            if (initialVy < 0) miniTopY() else miniBottomY()
+            if (initialVy < 0) sizes.miniTopY() else sizes.miniBottomY()
         } else {
-            clampMiniY(startCenterY.roundToInt())
+            sizes.clampMiniY(startCenterY.roundToInt())
         }
         val target = resolveMiniSlot(onLeft, preferredY)
         miniPosition = target.copyOf()
 
         isMiniWindow = true
-        val motion = MiniTransition(fromW, fromH, miniWidth, miniHeight, target)
+        val motion = MiniTransition(fromW, fromH, sizes.miniWidth, sizes.miniHeight, target)
         miniTransition = motion
         WindowRuntime.clearBackFocusIfMatches(displayId, transitioning = true)
         updatePresentation()
@@ -1677,9 +1563,9 @@ internal class WindowScene(
             HiddenDockController.unregisterHiddenWindow(this, animateRetract = true)
             isHidden = false
             rootView.visibility = View.VISIBLE
-            fromW = miniWidth * 0.55f
-            fromH = miniHeight * 0.55f
-            fromCx = ((realScreenWidth - miniWidth * 0.45f) / 2f) * if (miniDockPosition.onLeft) -1f else 1f
+            fromW = sizes.miniWidth * 0.55f
+            fromH = sizes.miniHeight * 0.55f
+            fromCx = ((realScreenWidth - sizes.miniWidth * 0.45f) / 2f) * if (miniDockPosition.onLeft) -1f else 1f
             fromCy = if (inInteractiveStage) (liveFromTop + liveFromH / 2f - realScreenHeight / 2f) else windowLayoutParams.y.toFloat()
         } else {
             fromW = liveFromW
@@ -1688,28 +1574,28 @@ internal class WindowScene(
             fromCy = liveFromTop + liveFromH / 2f - realScreenHeight / 2f
         }
 
-        val endW = (savedNormalW.takeIf { it > 0 } ?: normalWidth).coerceAtLeast(2)
-        val endH = (savedNormalH.takeIf { it > 0 } ?: normalHeight).coerceAtLeast(2)
+        val endW = (sizes.savedNormalW.takeIf { it > 0 } ?: sizes.normalWidth).coerceAtLeast(2)
+        val endH = (sizes.savedNormalH.takeIf { it > 0 } ?: sizes.normalHeight).coerceAtLeast(2)
         val targetPos = if (overrideAnchorX >= 0 && overrideAnchorY >= 0) {
-            viewport.clampLaunchAnchor(overrideAnchorX, overrideAnchorY, endW, endH)
+            sizes.viewport.clampLaunchAnchor(overrideAnchorX, overrideAnchorY, endW, endH)
         } else {
-            val savedCenterX = (realScreenWidth / 2f + savedNormalX).roundToInt()
-            val savedCenterY = (realScreenHeight / 2f + savedNormalY).roundToInt()
-            viewport.clampLaunchAnchor(savedCenterX, savedCenterY, endW, endH)
+            val savedCenterX = (realScreenWidth / 2f + sizes.savedNormalX).roundToInt()
+            val savedCenterY = (realScreenHeight / 2f + sizes.savedNormalY).roundToInt()
+            sizes.viewport.clampLaunchAnchor(savedCenterX, savedCenterY, endW, endH)
         }
 
         isMiniWindow = false
         WindowRuntime.onWindowInteracted(displayId, restoring = true)
         updatePresentation()
-        normalWidth = endW
-        normalHeight = endH
-        savedNormalX = targetPos[0]
-        savedNormalY = targetPos[1]
+        sizes.normalWidth = endW
+        sizes.normalHeight = endH
+        sizes.savedNormalX = targetPos[0]
+        sizes.savedNormalY = targetPos[1]
 
         applyControlMode(endW)
         controls.setHandleAlpha(0f)
         attachNormalTouchHandlers()
-        fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
+        fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
         applyDimPolicy(updateNow = false)
 
         // Switch rootView to fullscreen GPU stage laid out at endW x endH in ONE updateViewLayout.
@@ -1758,37 +1644,14 @@ internal class WindowScene(
             stop()
             if (!settle || !active || isHidden || isMiniWindow != shrinking) return
             if (shrinking) applyControlMode()
-            exitInteractiveStage(if (shrinking) miniWidth else endW,
-                if (shrinking) miniHeight else endH, target[0], target[1])
+            exitInteractiveStage(if (shrinking) sizes.miniWidth else endW,
+                if (shrinking) sizes.miniHeight else endH, target[0], target[1])
             if (shrinking) {
                 updatePresentation()
                 FrameRateController.reconcile()
             }
             textureView.invalidate()
         }
-    }
-
-    private fun miniEdgeX(onLeft: Boolean): Int {
-        return if (onLeft) (realScreenWidth - miniWidth - miniScreenPaddingX) / -2
-        else (realScreenWidth - miniWidth - miniScreenPaddingX) / 2
-    }
-
-    private fun miniTopY(): Int = (miniHeight - realScreenHeight + miniScreenPaddingY) / 2
-    private fun miniBottomY(): Int = (realScreenHeight - miniHeight - miniScreenPaddingY) / 2
-
-    private fun clampMiniY(targetY: Int): Int {
-        val t = miniTopY()
-        val b = miniBottomY()
-        return targetY.coerceIn(min(t, b), max(t, b))
-    }
-
-    private fun normalizeMiniLocation(location: IntArray): IntArray {
-        val minX = miniEdgeX(true)
-        val maxX = miniEdgeX(false)
-        return intArrayOf(
-            location[0].coerceIn(min(minX, maxX), max(minX, maxX)),
-            clampMiniY(location[1])
-        )
     }
 
     private fun slideUpAndClose() {
@@ -1841,21 +1704,15 @@ internal class WindowScene(
 
     private val miniTouchListener = object : View.OnTouchListener {
         private val drag = MiniDrag(context)
-        private var startLeft = 0f
-        private var startTop = 0f
-        private var curLpX = 0
-        private var curLpY = 0
-        private var tuckedPreview = false
 
         private fun cancelMiniDrag() {
             // The down event may have interrupted a previous docking spring.
             if (drag.active && inInteractiveStage) {
-                val dest = resolveMiniSlot(curLpX <= 0, clampMiniY(curLpY))
-                exitInteractiveStage(miniWidth, miniHeight, dest[0], dest[1], touchable = true)
+                val dest = resolveMiniSlot(drag.offsetX <= 0, sizes.clampMiniY(drag.offsetY))
+                exitInteractiveStage(sizes.miniWidth, sizes.miniHeight, dest[0], dest[1], touchable = true)
                 miniPosition = dest
             }
             drag.cancel()
-            tuckedPreview = false
         }
 
         override fun onTouch(v: View?, event: MotionEvent): Boolean {
@@ -1867,13 +1724,7 @@ internal class WindowScene(
                     cancelCardAnimations()
                     cardContainer.alpha = 1f
                     WindowRuntime.onWindowInteracted(displayId)
-                    drag.begin(event)
-                    val curBounds = getScreenBounds()
-                    startLeft = curBounds.left.toFloat()
-                    startTop = curBounds.top.toFloat()
-                    curLpX = (curBounds.exactCenterX() - realScreenWidth / 2f).roundToInt()
-                    curLpY = (curBounds.exactCenterY() - realScreenHeight / 2f).roundToInt()
-                    tuckedPreview = false
+                    drag.begin(event, getScreenBounds(), sizes.viewport)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     return true
@@ -1882,21 +1733,12 @@ internal class WindowScene(
                     if (!drag.containsPointer(event)) return true
                     if (drag.move(event)) enterInteractiveStage(nonTouchable = false)
                     if (drag.dragging) {
-                        val left = startLeft + drag.dx
-                        val top = startTop + drag.dy
-                        curLpX = (left + miniWidth / 2f - realScreenWidth / 2f).roundToInt()
-                        curLpY = (top + miniHeight / 2f - realScreenHeight / 2f).roundToInt()
-                        val inTuck = drag.pastEdge(curLpX, realScreenWidth, miniWidth)
-                        if (inTuck != tuckedPreview) {
-                            tuckedPreview = inTuck
+                        if (drag.updatePosition(sizes)) {
                             runCatching { rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
                         }
-                        applyStageTransform(
-                            left,
-                            top,
-                            miniWidth.toFloat(),
-                            miniHeight.toFloat(),
-                            cardAlpha = if (tuckedPreview) 0.72f else 1f
+                        moveStage(
+                            drag.left, drag.top, sizes.miniWidth.toFloat(), sizes.miniHeight.toFloat(),
+                            cardAlpha = if (drag.tucked) 0.72f else 1f
                         )
                     }
                 }
@@ -1915,39 +1757,38 @@ internal class WindowScene(
                     }
                     if (drag.close(event.rawY, realScreenHeight)) {
                         slideUpAndClose()
-                        tuckedPreview = false
                         return true
                     }
 
                     val vx = drag.vx
                     val vy = drag.vy
                     val targetY = if (MiniDrag.flingToEdge(vy)) {
-                        if (vy < 0) miniTopY() else miniBottomY()
-                    } else clampMiniY(curLpY)
-                    if (tuckedPreview || drag.pastEdge(curLpX, realScreenWidth, miniWidth) || drag.flungOut(curLpX)) {
-                        collapseToHidden(onLeft = curLpX <= 0, targetY = targetY)
+                        if (vy < 0) sizes.miniTopY() else sizes.miniBottomY()
+                    } else sizes.clampMiniY(drag.offsetY)
+                    if (drag.shouldHide(sizes)) {
+                        collapseToHidden(onLeft = drag.offsetX <= 0, targetY = targetY)
                     } else {
-                        val dest = resolveMiniSlot(drag.dockLeft(curLpX), targetY)
+                        val dest = resolveMiniSlot(drag.dockLeft(drag.offsetX), targetY)
                         val targetX = dest[0]
                         val resolvedY = dest[1]
-                        val startCx = curLpX.toFloat()
-                        val startCy = curLpY.toFloat()
+                        val startCx = drag.offsetX.toFloat()
+                        val startCy = drag.offsetY.toFloat()
                         val startAlpha = cardContainer.alpha
                         springAnim = SpringAnimator(
                             onUpdate = { sx, sy ->
                                 if (!inInteractiveStage) return@SpringAnimator
-                                val left = realScreenWidth / 2f + sx - miniWidth / 2f
-                                val top = realScreenHeight / 2f + sy - miniHeight / 2f
-                                applyStageTransform(
+                                val left = realScreenWidth / 2f + sx - sizes.miniWidth / 2f
+                                val top = realScreenHeight / 2f + sy - sizes.miniHeight / 2f
+                                moveStage(
                                     left, top,
-                                    miniWidth.toFloat(), miniHeight.toFloat(),
+                                    sizes.miniWidth.toFloat(), sizes.miniHeight.toFloat(),
                                     cardAlpha = 1f
                                 )
                             },
                             onEnd = {
                                 springAnim = null
                                 if (!isDestroyed && !isClosing && isMiniWindow && !isHidden && inInteractiveStage) {
-                                    exitInteractiveStage(miniWidth, miniHeight, targetX, resolvedY, touchable = true)
+                                    exitInteractiveStage(sizes.miniWidth, sizes.miniHeight, targetX, resolvedY, touchable = true)
                                     miniPosition = dest
                                 }
                             }
@@ -1956,7 +1797,6 @@ internal class WindowScene(
                             it.start(startCx, targetX.toFloat(), vx, startCy, resolvedY.toFloat(), vy)
                         }
                     }
-                    tuckedPreview = false
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     cancelCardAnimations()
@@ -1969,7 +1809,7 @@ internal class WindowScene(
         private fun collapseToHidden(onLeft: Boolean, targetY: Int) {
             miniDockPosition.onLeft = onLeft
             miniDockPosition.atTop = targetY <= 0
-            miniPosition = intArrayOf(miniEdgeX(onLeft), targetY)
+            miniPosition = intArrayOf(sizes.miniEdgeX(onLeft), targetY)
             isHidden = true
             FrameRateController.reconcile()
 
@@ -2029,36 +1869,40 @@ internal class WindowScene(
         if (!isHidden || !active || rootView.visibility != View.VISIBLE) return
         rootView.visibility = View.INVISIBLE
         updatePresentation()
-        exitInteractiveStage(miniWidth, miniHeight,
+        FrameRateController.reconcile()
+        exitInteractiveStage(sizes.miniWidth, sizes.miniHeight,
             miniPosition[0], miniPosition[1], touchable = false)
     }
 
     // Orientation rotation
 
+    private fun shouldShowRotateAction(): Boolean {
+        if (WindowRuntime.options.alwaysShowRotate) return true
+        val activeTask = WindowRuntime.getTopTaskIdOnDisplay(displayId).takeIf { it > 0 } ?: taskId
+        if (activeTask <= 0) return true
+        return !SystemTaskController.isTaskFixedOrientation(activeTask)
+    }
+
     private fun toggleVirtualDisplayRotation() {
-        virtualDisplayRotation = if (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_PORTRAIT) {
-            VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
-        } else {
-            VIRTUAL_DISPLAY_ROTATION_PORTRAIT
-        }
+        sizes.taskLandscape = !sizes.taskLandscape
         onFreeFormRotationChanged()
     }
 
     fun setVirtualDisplayRotation(rotation: Int) {
-        if (!active || isExpandingToFullscreen || config.manualRotation) return
+        if (!active || isExpandingToFullscreen) return
         val target = when (rotation) {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
-            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE -> VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE -> true
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
-            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT -> VIRTUAL_DISPLAY_ROTATION_PORTRAIT
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT -> false
             else -> return
         }
-        if (target != virtualDisplayRotation) {
-            virtualDisplayRotation = target
+        if (target != sizes.taskLandscape) {
+            sizes.taskLandscape = target
             mainHandler.removeCallbacks(applyRequestedTurn)
             mainHandler.post(applyRequestedTurn)
         }
@@ -2072,8 +1916,8 @@ internal class WindowScene(
         // The active gesture will resume the latest orientation when it releases its bounds.
         if (inInteractiveStage) return
         session.cancelCapture()
-        val wide = virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE
-        if (wide == (displayWidth > displayHeight)) return
+        val wide = sizes.taskLandscape
+        if (wide == (sizes.displayWidth > sizes.displayHeight)) return
         cancelSpringAnimations()
         controls.hidePopupMenu(immediate = true)
         cancelCardAnimations()
@@ -2086,7 +1930,7 @@ internal class WindowScene(
         }
         session.capture(from.width(), from.height()) { frame ->
             if (!active || isExpandingToFullscreen || isHidden || inInteractiveStage ||
-                wide != (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE)
+                wide != sizes.taskLandscape
             ) {
                 frame?.recycle()
                 return@capture
@@ -2096,15 +1940,13 @@ internal class WindowScene(
     }
 
     private fun applyRotation(from: Rect, frame: Bitmap?, animate: Boolean) {
-        val oldWidth = displayWidth
-        displayWidth = displayHeight
-        displayHeight = oldWidth
+        sizes.swapDisplayAxes()
         centeredPreview = false
-        fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
-            ?: textureView.surfaceTexture?.setDefaultBufferSize(displayWidth, displayHeight)
-        session.resize(displayWidth, displayHeight, displayDpi)
-        initMiniSize()
-        computeInitialNormalSize()
+        fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
+            ?: textureView.surfaceTexture?.setDefaultBufferSize(sizes.displayWidth, sizes.displayHeight)
+        session.resize(sizes.displayWidth, sizes.displayHeight, sizes.displayDpi)
+        sizes.initMiniSize(config)
+        sizes.computeInitialNormalSize(config)
         val target = positionAfterTurn(from.centerX(), from.centerY())
         if (!animate || !rootView.isAttachedToWindow) {
             frame?.recycle()
@@ -2119,14 +1961,14 @@ internal class WindowScene(
         }
         isAnimating = true
         enterInteractiveStage(nonTouchable = true)
-        val w = if (isMiniWindow) miniWidth else normalWidth
-        val h = if (isMiniWindow) miniHeight else normalHeight
+        val w = if (isMiniWindow) sizes.miniWidth else sizes.normalWidth
+        val h = if (isMiniWindow) sizes.miniHeight else sizes.normalHeight
         val left = (realScreenWidth - w) / 2 + target[0]
         val top = (realScreenHeight - h) / 2 + target[1]
         val to = Rect(left, top, left + w, top + h)
         val turn = WindowRotationTransition(
             cardContainer, textureView, if (frame == null) null else snapshotBridgeView,
-            from, to, cornerFraction, ::updateTurningBounds,
+            from, to, sizes.cornerFraction, ::updateTurningBounds,
         ) {
             rotationTransition = null
             isAnimating = false
@@ -2158,14 +2000,11 @@ internal class WindowScene(
 
     private fun positionAfterTurn(cx: Int, cy: Int): IntArray {
         val normal = if (isMiniWindow || isHidden) {
-            viewport.clampDragOffset(savedNormalX, savedNormalY, normalWidth, normalHeight)
-        } else viewport.clampLaunchAnchor(cx, cy, normalWidth, normalHeight)
-        savedNormalW = normalWidth
-        savedNormalH = normalHeight
-        savedNormalX = normal[0]
-        savedNormalY = normal[1]
+            sizes.viewport.clampDragOffset(sizes.savedNormalX, sizes.savedNormalY, sizes.normalWidth, sizes.normalHeight)
+        } else sizes.viewport.clampLaunchAnchor(cx, cy, sizes.normalWidth, sizes.normalHeight)
+        sizes.saveNormal(normal[0], normal[1])
         if (!isMiniWindow && !isHidden) return normal
-        val loc = normalizeMiniLocation(getMiniLocation())
+        val loc = sizes.normalizeMiniLocation(getMiniLocation())
         val target = if (isHidden) loc else resolveMiniSlot(miniDockPosition.onLeft, loc[1])
         miniPosition = target.copyOf()
         return target
@@ -2173,11 +2012,11 @@ internal class WindowScene(
 
     private fun placeAfterTurn(target: IntArray) {
         val mini = isMiniWindow || isHidden
-        windowLayoutParams.width = if (mini) miniWidth else normalWidth
-        windowLayoutParams.height = if (mini) miniHeight else normalHeight
+        windowLayoutParams.width = if (mini) sizes.miniWidth else sizes.normalWidth
+        windowLayoutParams.height = if (mini) sizes.miniHeight else sizes.normalHeight
         windowLayoutParams.x = target[0]
         windowLayoutParams.y = target[1]
-        if (!mini) controls.updateTopPillWidth(normalWidth)
+        if (!mini) controls.updateTopPillWidth(sizes.normalWidth)
         cardContainer.resetPivot()
         updateChromeStyle()
         safeUpdateLayout(rootView, windowLayoutParams)
@@ -2191,8 +2030,8 @@ internal class WindowScene(
         if (turningSwipeHome != null) {
             // WMS may still be presenting landscape frames. The preview changes
             // axes only in the layout pass for the new buffer.
-            refreshDisplayMetricsCache()
-            initMiniSize()
+            sizes.refreshDisplayMetricsCache()
+            sizes.initMiniSize(config)
             return
         }
         session.cancelCapture()
@@ -2206,16 +2045,16 @@ internal class WindowScene(
             exitInteractiveStage(previous.width(), previous.height(),
                 previous.centerX() - oldW / 2, previous.centerY() - oldH / 2, !isHidden)
         }
-        refreshDisplayMetricsCache()
-        initMiniSize()
-        computeInitialNormalSize()
+        sizes.refreshDisplayMetricsCache()
+        sizes.initMiniSize(config)
+        sizes.computeInitialNormalSize(config)
         val cx = (previous.exactCenterX() * realScreenWidth / oldW).roundToInt()
         val cy = (previous.exactCenterY() * realScreenHeight / oldH).roundToInt()
         placeAfterTurn(positionAfterTurn(cx, cy))
     }
 
     private fun resumeRequestedTurn() {
-        if ((displayWidth > displayHeight) != (virtualDisplayRotation == VIRTUAL_DISPLAY_ROTATION_LANDSCAPE)) {
+        if ((sizes.displayWidth > sizes.displayHeight) != sizes.taskLandscape) {
             mainHandler.removeCallbacks(applyRequestedTurn)
             mainHandler.post(applyRequestedTurn)
         }
@@ -2227,18 +2066,18 @@ internal class WindowScene(
     private fun layoutSwipePreview(home: Rect?) {
         val wasTurning = turningSwipeHome != null
         turningSwipeHome = home?.takeIf {
-            initialLandscape == true && it.width() < it.height() && (wasTurning || !screenIsPortrait())
+            initialLandscape == true && it.width() < it.height() && (wasTurning || !sizes.screenIsPortrait())
         }
         val turning = turningSwipeHome != null
         windowLayoutParams.apply {
-            width = if (turning) WindowManager.LayoutParams.MATCH_PARENT else normalWidth
-            height = if (turning) WindowManager.LayoutParams.MATCH_PARENT else normalHeight
-            x = if (turning) 0 else savedNormalX
-            y = if (turning) 0 else savedNormalY
+            width = if (turning) WindowManager.LayoutParams.MATCH_PARENT else sizes.normalWidth
+            height = if (turning) WindowManager.LayoutParams.MATCH_PARENT else sizes.normalHeight
+            x = if (turning) 0 else sizes.savedNormalX
+            y = if (turning) 0 else sizes.savedNormalY
         }
         if (turning) {
-            if (!screenIsPortrait()) lastLandscapeRotation = screenRotation
-            cardContainer.layoutParams = FrameLayout.LayoutParams(normalWidth, normalHeight, Gravity.CENTER)
+            if (!sizes.screenIsPortrait()) sizes.lastLandscapeRotation = sizes.screenRotation
+            cardContainer.layoutParams = FrameLayout.LayoutParams(sizes.normalWidth, sizes.normalHeight, Gravity.CENTER)
         } else if (wasTurning) {
             cardContainer.rotation = 0f
             cardContainer.translationX = 0f
@@ -2250,20 +2089,10 @@ internal class WindowScene(
 
     private fun alignSwipePreview(home: Rect, width: Int, height: Int) {
         WindowGeometry.swipePreviewPose(home.centerX(), home.centerY(), width, height,
-            lastLandscapeRotation == Surface.ROTATION_270) { x, y, angle ->
+            sizes.lastLandscapeRotation == Surface.ROTATION_270) { x, y, angle ->
             cardContainer.rotation = angle
             cardContainer.translationX = x - width * .5f
             cardContainer.translationY = y - height * .5f
-        }
-    }
-
-    private fun swipeBounds(home: Rect): Rect {
-        if (initialLandscape != true || home.width() >= home.height()) return home
-        val halfW = home.height() / 2
-        val halfH = home.width() / 2
-        return WindowGeometry.swipePreviewPose(home.centerX(), home.centerY(), realScreenWidth, realScreenHeight,
-            screenRotation == Surface.ROTATION_270) { x, y, _ ->
-            Rect(x - halfW, y - halfH, x + halfW, y + halfH)
         }
     }
 
@@ -2272,7 +2101,7 @@ internal class WindowScene(
     private var expansion: FullscreenTransition? = null
 
     private fun startSurfaceControlledExpand() {
-        refreshDisplayMetricsCache()
+        sizes.refreshDisplayMetricsCache()
         cancelSpringAnimations(finalizeMiniLayout = false)
         cancelCardAnimations()
         controls.hidePopupMenu(immediate = true)
@@ -2314,15 +2143,15 @@ internal class WindowScene(
 
         clearExpandFreezeLayer()
         val target = SystemTaskController.fullscreenTarget(
-            task, screenIsPortrait() && width > height, lastLandscapeRotation == Surface.ROTATION_270,
+            task, sizes.screenIsPortrait() && width > height, sizes.lastLandscapeRotation == Surface.ROTATION_270,
         )
         val turn = target.quarterTurn
         val fullWidth = if (turn == 0) realScreenWidth else realScreenHeight
         val fullHeight = if (turn == 0) realScreenHeight else realScreenWidth
         val primaryDpi = context.resources.displayMetrics.densityDpi
-        val topInset = target.statusInset(screenRotation, statusBarHeightPx).coerceIn(0, fullHeight - 1)
+        val topInset = target.statusInset(sizes.screenRotation, sizes.statusBarHeightPx).coerceIn(0, fullHeight - 1)
         val path = FullscreenGeometry(bounds.left, bounds.top, bounds.width(), bounds.height(),
-            fullWidth, fullHeight - topInset, radius(bounds.width(), bounds.height()), 0f,
+            fullWidth, fullHeight - topInset, sizes.radius(bounds.width(), bounds.height()), 0f,
             contentTop = topInset, quarterTurn = turn)
         controls.resetInverseScale()
         controls.setHandleAlpha(0f)
@@ -2353,7 +2182,7 @@ internal class WindowScene(
                         return@capture
                     }
                     if (frame != null) {
-                        snapshotBridgeView.aspectRatio = contentAspectRatio()
+                        snapshotBridgeView.aspectRatio = sizes.contentAspectRatio()
                         snapshotBridgeView.setSnapshot(frame, recycleOnClear = true)
                         textureView.alpha = 0f
                     }
@@ -2368,7 +2197,7 @@ internal class WindowScene(
             immersive = target.showStatus == false,
         )
         expansion = transition
-        if (topInset > 0 || displayWidth != fullWidth || displayHeight != fullHeight || displayDpi != primaryDpi) {
+        if (topInset > 0 || sizes.displayWidth != fullWidth || sizes.displayHeight != fullHeight || sizes.displayDpi != primaryDpi) {
             TaskMigrationHook.markTaskTracked(task)
             runCatching { transition.prepareLayout(session, primaryDpi) }
                 .onFailure { HostLog.d("Fullscreen relayout unavailable", it) }
@@ -2393,7 +2222,7 @@ internal class WindowScene(
         if (width == 0 || height == 0) return
         val copy = MotionEvent.obtain(event)
         try {
-            touchMatrix.setScale(displayWidth.toFloat() / width, displayHeight.toFloat() / height)
+            touchMatrix.setScale(sizes.displayWidth.toFloat() / width, sizes.displayHeight.toFloat() / height)
             copy.transform(touchMatrix)
             AndroidHostServices.sendToWindow(copy, displayId)
         } catch (failure: Exception) {
@@ -2413,6 +2242,7 @@ internal class WindowScene(
         isPreparedForHandoff = false
         mainHandler.removeCallbacks(applyRequestedTurn)
         mainHandler.removeCallbacks(applyDeferredOptions)
+        mainHandler.removeCallbacks(applyMetrics)
         deferredOptions = null
         expansion?.cancel()
         expansion = null
@@ -2493,13 +2323,13 @@ internal class WindowScene(
         if (bitmap.isRecycled) return
         // Recents may have changed bar visibility since prewarming. Read
         // the source layout when the preview arrives, before moving the task.
-        if (landscapeSwipe && isPreparedForHandoff && !screenIsPortrait()) {
+        if (landscapeSwipe && isPreparedForHandoff && !sizes.screenIsPortrait()) {
             previewStatusTop = SystemTaskController.fullscreenTarget(taskId, false, false, entering = true)
-                .statusInset(screenRotation, statusBarHeightPx)
+                .statusInset(sizes.screenRotation, sizes.statusBarHeightPx)
         }
-        val w = if (startHiddenForHandoff) normalWidth else windowLayoutParams.width
-        val h = if (startHiddenForHandoff) normalHeight else windowLayoutParams.height
-        val anchor = WindowGeometry.swipeAnchor(realScreenWidth, realScreenHeight, w, h, statusBarHeightPx)
+        val w = if (startHiddenForHandoff) sizes.normalWidth else windowLayoutParams.width
+        val h = if (startHiddenForHandoff) sizes.normalHeight else windowLayoutParams.height
+        val anchor = WindowGeometry.swipeAnchor(realScreenWidth, realScreenHeight, w, h, sizes.statusBarHeightPx)
         snapshotBridgeView.aspectRatio = w.toFloat() / h.coerceAtLeast(1)
         val start = WindowGeometry.swipeAnchorX(landscapeSwipe, rootView.layoutDirection == View.LAYOUT_DIRECTION_RTL)
         snapshotBridgeView.setSnapshot(bitmap, recycleOnClear = bitmap.config != Bitmap.Config.HARDWARE,
@@ -2510,23 +2340,20 @@ internal class WindowScene(
     fun updatePreparedBounds(bounds: Rect?) {
         if (!active || !isPreparedForHandoff || !::rootView.isInitialized) return
         if (bounds != null && !bounds.isEmpty) {
-            val mapped = swipeBounds(bounds)
+            val mapped = sizes.swipeBounds(bounds)
             val ew = (mapped.width() / 2) * 2
             val eh = (mapped.height() / 2) * 2
             val lx = (mapped.centerX() - realScreenWidth / 2f).roundToInt()
             val ly = (mapped.centerY() - realScreenHeight / 2f).roundToInt()
-            if (abs(normalWidth - ew) > 1 || abs(normalHeight - eh) > 1 ||
-                abs(savedNormalX - lx) > 1 || abs(savedNormalY - ly) > 1 ||
+            if (abs(sizes.normalWidth - ew) > 1 || abs(sizes.normalHeight - eh) > 1 ||
+                abs(sizes.savedNormalX - lx) > 1 || abs(sizes.savedNormalY - ly) > 1 ||
                 (turningSwipeHome != null && turningSwipeHome != bounds)
             ) {
-                normalWidth = ew.coerceAtLeast(2)
-                normalHeight = eh.coerceAtLeast(2)
-                savedNormalW = normalWidth
-                savedNormalH = normalHeight
-                savedNormalX = lx
-                savedNormalY = ly
+                sizes.normalWidth = ew.coerceAtLeast(2)
+                sizes.normalHeight = eh.coerceAtLeast(2)
+                sizes.saveNormal(lx, ly)
                 layoutSwipePreview(bounds)
-                controls.updateTopPillWidth(normalWidth)
+                controls.updateTopPillWidth(sizes.normalWidth)
                 updateChromeStyle()
                 safeUpdateLayout(rootView, windowLayoutParams)
             }
@@ -2536,13 +2363,13 @@ internal class WindowScene(
     val hasSubmittedPreview: Boolean
         get() = ::firstFrame.isInitialized && firstFrame.previewSubmitted
 
-    fun revealPreparedOverlay() {
+    fun revealPreparedOverlay(onSubmitted: (() -> Unit)? = null) {
         if (!active || !isPreparedForHandoff) return
-        firstFrame.requestPreview()
+        firstFrame.requestPreview(onSubmitted)
         if (landscapeSwipe) {
             // Begin matching the compact layout as soon as the launcher
             // reveals the preview. Commit may follow several frames later.
-            snapshotBridgeView.settleLandscape(previewStatusTop, displayHeight, releaseOnEnd = false)
+            snapshotBridgeView.settleLandscape(previewStatusTop, sizes.displayHeight, releaseOnEnd = false)
         }
     }
 
@@ -2573,39 +2400,35 @@ internal class WindowScene(
                     WindowRuntime.moveTaskToDisplay(taskId, displayId)
                 }
             }
-            // Register before moving. The task listener can run inline on this thread.
-            pendingTaskMoveRetryRunnable?.let(mainHandler::removeCallbacks)
-            pendingTaskMoveRetryRunnable = Runnable {
-                pendingTaskMoveRetryRunnable = null
-                if (!isDestroyed && !isClosing && displayId >= 0 &&
-                    !WindowRuntime.hasPendingMove(taskId) &&
-                    !WindowRuntime.recoverTask(this)
-                ) {
-                    HostLog.d("$TAG: Retry moveTaskToDisplay($taskId -> $displayId) after transition settle")
-                    WindowRuntime.moveTaskToDisplay(taskId, displayId)
-                }
-            }.also {
-                mainHandler.postDelayed(it, initialDelay + 600L)
-            }
             if (initialDelay > 0L) mainHandler.postDelayed(moveAction, initialDelay) else moveAction()
         } else if (componentName != null && userId >= 0) {
             WindowRuntime.startComponent(this)
         }
     }
 
+    fun verifyTaskMove() {
+        if (pendingTaskMoveRetryRunnable != null || !active || isExpandingToFullscreen) return
+        pendingTaskMoveRetryRunnable = Runnable {
+            pendingTaskMoveRetryRunnable = null
+            if (!active || isExpandingToFullscreen || WindowRuntime.getWindow(displayId) !== this ||
+                WindowRuntime.hasPendingMove(taskId) || WindowRuntime.recoverTask(this)
+            ) return@Runnable
+            WindowRuntime.moveTaskToDisplay(taskId, displayId, retry = true)
+        }.also { mainHandler.postDelayed(it, 600L) }
+    }
+
     private fun ensureVirtualDisplayAttached(surface: SurfaceTexture) {
         if (session.attached || !active) return
         runCatching {
-            fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
-                ?: surface.setDefaultBufferSize(displayWidth, displayHeight)
+            fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
+                ?: surface.setDefaultBufferSize(sizes.displayWidth, sizes.displayHeight)
             displayId = session.connect(
                 surface,
-                displayWidth,
-                displayHeight,
-                displayDpi,
-                minRefreshRateHz = maxOf(config.focusedFps, config.unfocusedFps, config.miniFps).toFloat(),
+                sizes.displayWidth,
+                sizes.displayHeight,
+                sizes.displayDpi,
             )
-            if (landscapeSwipe && !screenIsPortrait()) session.alignLandscapeCutout()
+            if (landscapeSwipe && !sizes.screenIsPortrait()) session.alignLandscapeCutout()
             if (!isPreparedForHandoff) dispatchInitialTaskLaunch()
         }.onFailure {
             HostLog.e("MiniWindow could not create its display", it)
@@ -2616,9 +2439,9 @@ internal class WindowScene(
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         // Restore native VirtualDisplay buffer size immediately because TextureView.onSizeChanged
         // automatically overwrites SurfaceTexture default buffer size with the View dimensions.
-        fixedSurfaceTexture?.applyFixedSize(displayWidth, displayHeight)
-            ?: if (displayWidth > 0 && displayHeight > 0) {
-                surface.setDefaultBufferSize(displayWidth, displayHeight)
+        fixedSurfaceTexture?.applyFixedSize(sizes.displayWidth, sizes.displayHeight)
+            ?: if (sizes.displayWidth > 0 && sizes.displayHeight > 0) {
+                surface.setDefaultBufferSize(sizes.displayWidth, sizes.displayHeight)
             } else Unit
     }
 

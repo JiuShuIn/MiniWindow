@@ -5,12 +5,12 @@ import android.view.Display
 import com.jiushuin.miniwindow.BuildConfig
 import com.jiushuin.miniwindow.core.FrameRateAggregator
 import com.jiushuin.miniwindow.core.FrameRateOverrides
-import com.jiushuin.miniwindow.core.targetFps
 import com.jiushuin.miniwindow.host.hook.HostLog
 import com.jiushuin.miniwindow.host.hook.SystemServerHook
 import com.jiushuin.miniwindow.host.hook.supportedLaunchers
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Optional producer limit for apps exclusively running in rate-limited windows. */
 internal object FrameRateController {
@@ -18,11 +18,15 @@ internal object FrameRateController {
     private val protectedPackages = supportedLaunchers + setOf("com.android.systemui", BuildConfig.APPLICATION_ID)
     private val overrides = FrameRateOverrides(::applySingle)
     private val returningTasks = mutableSetOf<Int>()
+    private val returningUids = mutableSetOf<Int>()
+    private var unknownTask = false
     private val recheckPrimary = Runnable {
         if (primaryBypass && returningTasks.isEmpty()) reconcile()
     }
     private val clearReturningTasks = Runnable {
         returningTasks.clear()
+        returningUids.clear()
+        unknownTask = false
         // Consecutive foreground events can briefly exempt a task that is no longer visible.
         // Check actual visibility once after the transition, without polling the foreground.
         if (primaryBypass) {
@@ -33,6 +37,16 @@ internal object FrameRateController {
     @Volatile private var queued = false
     @Volatile private var primaryBypass = false
     @Volatile private var refreshing = false
+    private val stackPending = AtomicBoolean()
+    private val stackChanged = Runnable {
+        stackPending.set(false)
+        if (!queued && needsPrimaryCheck) reconcile(immediate = true)
+        // An outgoing Activity may still report visible at the start of a stack
+        // change inside one task. Release its temporary exemption after the turn.
+        if (primaryBypass && returningTasks.isEmpty() && !mainHandler.hasCallbacks(recheckPrimary)) {
+            mainHandler.postDelayed(recheckPrimary, 350L)
+        }
+    }
     private val refresh = Runnable {
         refreshing = true
         queued = false
@@ -130,18 +144,35 @@ internal object FrameRateController {
         }
     }
 
-    fun onTaskReturnedToPrimary(taskId: Int) {
+    fun onTaskStackChanged() {
+        // This callback can be invoked from a Binder thread under the WM lock.
+        // Fold bursts into one main-thread check, only while UID protection matters.
+        if (!queued && needsPrimaryCheck && stackPending.compareAndSet(false, true)) {
+            mainHandler.post(stackChanged)
+        }
+    }
+
+    fun onTaskOutsideWindows(taskId: Int, displayChanged: Boolean = false) {
         if (!WindowRuntime.ready || taskId <= 0) return
         runOnMainThread {
             if (!needsPrimaryCheck) return@runOnMainThread
             // Keep the bypass through a second, deferred update from the same task event.
             if (returningTasks.isEmpty()) mainHandler.post {
-                if (queued) mainHandler.post(clearReturningTasks) else clearReturningTasks.run()
+                if (queued || stackPending.get()) mainHandler.post(clearReturningTasks)
+                else clearReturningTasks.run()
             }
-            returningTasks.add(taskId)
-            // Removing an existing cap is urgent. Resuming a background cap can wait
-            // for the visibility change and coalesce duplicate task stack callbacks.
-            reconcile(immediate = overrides.active)
+            // A foreground change alone can only lift caps. Avoid a synchronous
+            // traversal of all displays and all activities for each front task.
+            if (returningTasks.add(taskId) && !unknownTask) {
+                val uids = SystemTaskController.taskUids(taskId)
+                if (uids == null) unknownTask = true else returningUids.addAll(uids)
+                val lifted = overrides.releaseForForeground(uids)
+                if (lifted || unknownTask) primaryBypass = true
+                scheduleRetry()
+            }
+            // A display change can also alter other windows' demands. A bypass
+            // alone is checked once after visibility settles by clearReturningTasks.
+            if (displayChanged) reconcile()
         }
     }
 
@@ -149,18 +180,18 @@ internal object FrameRateController {
     fun reconcile(immediate: Boolean = false) {
         if (!WindowRuntime.ready) return
         runOnMainThread {
+            if (!immediate && queued) return@runOnMainThread
             if (!overrides.active && !primaryBypass) {
                 if (backendResolved && backend == null) return@runOnMainThread
                 val options = WindowRuntime.options
-                if (options.focusedFps == 0 && options.unfocusedFps == 0 && options.miniFps == 0) return@runOnMainThread
-                if (WindowRuntime.windowRegistry.state.frontFirst.none { options.targetFps(it.frameRole()) > 0 }) {
+                if (WindowRuntime.windowRegistry.state.frontFirst.none { it.producerRate(options) > 0 }) {
                     return@runOnMainThread
                 }
             }
             if (immediate) {
                 if (queued) mainHandler.removeCallbacks(refresh)
                 refresh.run()
-            } else if (!queued) {
+            } else {
                 queued = mainHandler.post(refresh)
             }
         }
@@ -170,16 +201,23 @@ internal object FrameRateController {
         val options = WindowRuntime.options
         val windows = WindowRuntime.windowRegistry.state.frontFirst
         val targets = HashMap<Int, Int>(windows.size)
-        for (window in windows) targets[window.displayId] = options.targetFps(window.frameRole())
-        val plan = if (targets.values.none { it > 0 } || resolveBackend() == null) {
+        var limited = false
+        for (window in windows) {
+            val rate = window.producerRate(options)
+            if (rate > 0) limited = true
+            targets[window.displayId] = rate
+        }
+        val plan = if (!limited || unknownTask || resolveBackend() == null) {
             FrameRateAggregator.EMPTY
         } else {
             val snapshot = hostTrace("MiniWindow.frameRateUids") {
-                SystemTaskController.frameRateUids(targets.keys, returningTasks)
+                SystemTaskController.frameRateUids(targets.keys, returningUids) { targets[it] == 0 }
             }
             FrameRateAggregator.planForDisplays(targets, snapshot, Display.DEFAULT_DISPLAY)
         }
-        primaryBypass = plan.primaryBypass
+        // A task may disappear before its foreground callback is handled. Clear
+        // limits for this dispatch and retry once without the transient task.
+        primaryBypass = plan.primaryBypass || (limited && unknownTask)
         overrides.update(plan.limits)
         scheduleRetry()
     }

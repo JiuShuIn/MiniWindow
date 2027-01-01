@@ -1,141 +1,18 @@
 package com.jiushuin.miniwindow.host.runtime
 
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.graphics.Point
-import android.graphics.Rect
-import android.os.Build
 import android.view.Display
-import android.view.Surface
 import android.view.SurfaceControl
-import android.view.WindowInsets
 import de.robv.android.xposed.XposedHelpers
 import com.jiushuin.miniwindow.host.hook.TaskMigrationHook
 import com.jiushuin.miniwindow.host.hook.HostLog
-import com.jiushuin.miniwindow.host.hook.loadClass
 import com.jiushuin.miniwindow.host.window.WindowScene
 import java.util.function.Consumer
 
 /** Android 16 task transitions, layer ordering and input repair. */
-internal object SystemTaskController {
+internal object SystemTaskController : SystemTaskQuery() {
     private const val TAG = "SystemTaskController"
-    private val activityManagerService get() = AndroidHostServices.ams
     private val windowRegistry get() = WindowRuntime.windowRegistry
-
-    /** Resolve a currently attached task only, without restoring it from recents. */
-    private fun findTaskInRoot(root: Any, taskId: Int): Any? {
-        if (taskId < 1) return null
-        return runCatching { XposedHelpers.callMethod(root, "anyTaskForId", taskId, 0) }
-            .recoverCatching { XposedHelpers.callMethod(root, "anyTaskForId", taskId, 0, null, false) }
-            .recoverCatching { XposedHelpers.callMethod(root, "getTask", taskId) }
-            .recoverCatching { XposedHelpers.callMethod(root, "anyTaskForId", taskId) }.getOrNull()
-    }
-
-    /** An app-supplied recent-task id is a hint. Never transfer a different app or user. */
-    fun matchesTask(taskId: Int, app: String?, profile: Int): Boolean = runCatching {
-        val wm = AndroidHostServices.iWindowManager
-        synchronized(XposedHelpers.getObjectField(wm, "mGlobalLock")) {
-            val task = findTaskInRoot(XposedHelpers.getObjectField(wm, "mRoot"), taskId)
-                ?: return@synchronized false
-            if (XposedHelpers.getIntField(task, "mUserId") != profile) return@synchronized false
-            val info = XposedHelpers.callMethod(task, "getTaskInfo") as android.app.ActivityManager.RunningTaskInfo
-            if (app == null) info.topActivity != null && !info.baseIntent.hasCategory(android.content.Intent.CATEGORY_HOME)
-            else app == info.baseActivity?.packageName || app == info.topActivity?.packageName ||
-                app == info.baseIntent.component?.packageName
-        }
-    }.getOrDefault(false)
-
-    fun isOnDisplay(taskId: Int, displayId: Int): Boolean = runCatching {
-        val wm = AndroidHostServices.iWindowManager
-        synchronized(XposedHelpers.getObjectField(wm, "mGlobalLock")) {
-            val task = findTaskInRoot(XposedHelpers.getObjectField(wm, "mRoot"), taskId)
-                ?: return@synchronized false
-            XposedHelpers.callMethod(task, "getDisplayId") == displayId
-        }
-    }.getOrDefault(false)
-
-    /** Used only on timeout if this platform missed both task listener callbacks. */
-    fun findTopTask(displayId: Int): Int = queryRunningTasks(64)
-        .firstOrNull { readTaskDisplayId(it) == displayId }?.let(::readTaskId) ?: -1
-
-    /** Null denotes a platform with no compatible draw-state query. */
-    fun taskDrawnOnDisplay(
-        taskId: Int, displayId: Int, expectWide: Boolean = false, expectedStatus: Boolean? = null,
-    ): Boolean? = runCatching {
-        val wm = AndroidHostServices.iWindowManager
-        synchronized(XposedHelpers.getObjectField(wm, "mGlobalLock")) {
-            val task = findTaskInRoot(XposedHelpers.getObjectField(wm, "mRoot"), taskId)
-                ?: return@synchronized false
-            if (XposedHelpers.callMethod(task, "getDisplayId") != displayId) return@synchronized false
-            // A moved task can be drawn on the right display while still
-            // carrying the portrait configuration from the previous frame.
-            if (expectWide) {
-                val bounds = XposedHelpers.callMethod(task, "getBounds") as? Rect
-                if (bounds != null && bounds.width() <= bounds.height()) return@synchronized false
-            }
-            val activity = XposedHelpers.callMethod(task, "getTopVisibleActivity") ?: return@synchronized false
-            val window = XposedHelpers.callMethod(activity, "findMainWindow") ?: return@synchronized false
-            val drawn = XposedHelpers.callMethod(window, "isDrawn") as? Boolean
-            if (drawn == true && expectWide && expectedStatus != null) {
-                // The task can already be landscape while its main window
-                // still has the launcher's frame or its visible status bar.
-                val top = landscapeStatusInset(window)
-                if (top != null && (top > 0) != expectedStatus) return@synchronized false
-            }
-            drawn
-        }
-    }.getOrNull()
-
-    fun taskSurface(taskId: Int): SurfaceControl? = runCatching {
-        val wm = AndroidHostServices.iWindowManager
-        synchronized(XposedHelpers.getObjectField(wm, "mGlobalLock")) {
-            val found = findTaskInRoot(XposedHelpers.getObjectField(wm, "mRoot"), taskId)
-                ?: return@synchronized null
-            val handle = runCatching { XposedHelpers.callMethod(found, "getSurfaceControl") as? SurfaceControl }
-                .getOrNull()?.takeIf { it.isValid }
-            handle ?: (XposedHelpers.getObjectField(found, "mSurfaceControl") as? SurfaceControl)
-                ?.takeIf { it.isValid }
-        }
-    }.getOrNull()
-
-    fun isTaskInActiveTransition(taskId: Int): Boolean {
-        if (taskId <= 0 || !AndroidHostServices.initialized) return false
-        return runCatching {
-            val atm = XposedHelpers.getObjectField(activityManagerService, "mActivityTaskManager") ?: return@runCatching false
-            val lock = XposedHelpers.getObjectField(atm, "mGlobalLock") ?: return@runCatching false
-            synchronized(lock) {
-                val tc = runCatching { XposedHelpers.callMethod(atm, "getTransitionController") }.getOrNull()
-                    ?: runCatching {
-                        val woc = XposedHelpers.getObjectField(atm, "mWindowOrganizerController")
-                        XposedHelpers.getObjectField(woc, "mTransitionController")
-                    }.getOrNull()
-                    ?: return@synchronized false
-
-                // Guard if any transition is mid-finish
-                if (runCatching { XposedHelpers.getObjectField(tc, "mFinishingTransition") }.getOrNull() != null) {
-                    return@synchronized true
-                }
-                val root = XposedHelpers.getObjectField(atm, "mRootWindowContainer")
-                val task = if (root != null) findTaskInRoot(root, taskId) else null
-                if (task != null) {
-                    val taskInTrans = runCatching {
-                        XposedHelpers.callMethod(tc, "inTransition", task) as Boolean
-                    }.getOrDefault(false)
-                    if (taskInTrans) return@synchronized true
-
-                    // Also guard while a Display 0 Shell Transition (e.g. Recents->Home) is still playing/collecting
-                    val taskDisplayId = runCatching { XposedHelpers.callMethod(task, "getDisplayId") as Int }.getOrDefault(-1)
-                    if (taskDisplayId == Display.DEFAULT_DISPLAY) {
-                        val anyInTrans = runCatching {
-                            XposedHelpers.callMethod(tc, "inTransition") as Boolean
-                        }.getOrDefault(false)
-                        if (anyInTrans) return@synchronized true
-                    }
-                }
-                false
-            }
-        }.getOrDefault(false)
-    }
 
     fun requestWmsTraversal() {
         runCatching {
@@ -278,7 +155,7 @@ internal object SystemTaskController {
         runOnMainThread {
             if (!AndroidHostServices.initialized) return@runOnMainThread
             runCatching {
-                val wms = XposedHelpers.getObjectField(activityManagerService, "mWindowManager") ?: return@runOnMainThread
+                val wms = AndroidHostServices.iWindowManager
                 val globalLock = XposedHelpers.getObjectField(wms, "mGlobalLock") ?: return@runOnMainThread
                 synchronized(globalLock) {
                     val root = XposedHelpers.getObjectField(wms, "mRoot") ?: return@synchronized
@@ -472,37 +349,6 @@ internal object SystemTaskController {
         }
     }
 
-    private fun queryRunningTasks(maxNum: Int): List<Any> {
-        val atm = AndroidHostServices.activityTaskManager
-        val attempts: List<() -> Any?> = listOf(
-            { XposedHelpers.callMethod(atm, "getTasks", maxNum, false, false, -1) },
-            { XposedHelpers.callMethod(atm, "getTasks", maxNum, false, false) },
-            { XposedHelpers.callMethod(atm, "getTasks", maxNum, false) },
-            { XposedHelpers.callMethod(atm, "getTasks", maxNum) },
-        )
-        for (attempt in attempts) {
-            val res = runCatching { attempt() }.getOrNull()
-            if (res is List<*>) {
-                return res.filterNotNull()
-            }
-        }
-        return emptyList()
-    }
-
-    private fun readTaskId(taskInfo: Any): Int {
-        return runCatching { XposedHelpers.getIntField(taskInfo, "taskId") }.getOrDefault(-1)
-    }
-
-    private fun readTaskDisplayId(taskInfo: Any): Int {
-        val direct = runCatching { XposedHelpers.getIntField(taskInfo, "displayId") }.getOrNull()
-        if (direct != null) return direct
-        return runCatching { XposedHelpers.callMethod(taskInfo, "getDisplayId") as Int }.getOrDefault(-1)
-    }
-
-    private fun readTaskToken(taskInfo: Any): Any? {
-        return runCatching { XposedHelpers.getObjectField(taskInfo, "token") }.getOrNull()
-    }
-
     private fun focusTaskOnMainDisplay(taskId: Int) {
         val atm = AndroidHostServices.activityTaskManager
         runCatching { XposedHelpers.callMethod(atm, "setFocusedTask", taskId) }
@@ -530,7 +376,7 @@ internal object SystemTaskController {
     fun restoreTaskSurfaceLayerAndFocus(taskId: Int) {
         if (taskId <= 0) return
         runCatching {
-            val wms = XposedHelpers.getObjectField(activityManagerService, "mWindowManager") ?: return@runCatching
+            val wms = AndroidHostServices.iWindowManager
             val globalLock = XposedHelpers.getObjectField(wms, "mGlobalLock") ?: return@runCatching
             synchronized(globalLock) {
                 val root = XposedHelpers.getObjectField(wms, "mRoot") ?: return@synchronized
@@ -585,184 +431,4 @@ internal object SystemTaskController {
         }
         focusTaskOnMainDisplay(taskId)
     }
-
-    fun isDefaultDisplayLandscape(): Boolean {
-        val rot = runCatching {
-            AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
-        }.getOrNull() ?: return false
-        return rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
-    }
-
-    private fun isLandscapeOrientationValue(orientation: Int): Boolean {
-        return orientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ||
-            orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE ||
-            orientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE ||
-            orientation == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-    }
-
-    /** Snapshot the task's request once. The launcher behind a small window
-     * can have a different orientation and different system bar visibility.
-     */
-    class FullscreenTarget(
-        val quarterTurn: Int = 0, val showStatus: Boolean? = null, private val currentTop: Int? = null,
-    ) {
-        fun statusInset(rotation: Int, fallback: Int): Int {
-            currentTop?.let { return it }
-            if (showStatus == false) return 0
-            val type = WindowInsets.Type.statusBars()
-            val insets = runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.windowInsets }.getOrNull()
-            if (showStatus == null && insets?.isVisible(type) == false) return 0
-            if (quarterTurn != 0) {
-                val next = (rotation + quarterTurn / 90) and 3
-                runCatching {
-                    XposedHelpers.callStaticMethod(loadClass("com.android.internal.policy.SystemBarUtils"),
-                        "getStatusBarHeightForRotation", AndroidHostServices.systemUiContext, next) as Int
-                }.getOrNull()?.let { return it }
-            }
-            return insets?.getInsetsIgnoringVisibility(type)?.top ?: fallback
-        }
-    }
-
-    // During Recents an immersive app can be laid out with a transient top
-    // inset even though it requested hidden bars. Match the actual task frame
-    // at entry, and the app's request at exit. No view pixels are inspected.
-    private fun landscapeStatusInset(window: Any): Int? = runCatching {
-        val frame = XposedHelpers.callMethod(window, "getFrame") as Rect
-        if (frame.isEmpty || frame.width() <= frame.height()) return null
-        val state = XposedHelpers.callMethod(window, "getInsetsState") ?: return null
-        val bars = XposedHelpers.callMethod(state, "calculateInsets", frame,
-            WindowInsets.Type.statusBars(), false) as android.graphics.Insets
-        bars.top
-    }.getOrNull()
-
-    fun fullscreenTarget(taskId: Int, mayTurn: Boolean, reverse: Boolean, entering: Boolean = false): FullscreenTarget = runCatching {
-        val wm = AndroidHostServices.iWindowManager
-        synchronized(XposedHelpers.getObjectField(wm, "mGlobalLock")) {
-            val root = XposedHelpers.getObjectField(wm, "mRoot")
-            val task = findTaskInRoot(root, taskId) ?: return@synchronized FullscreenTarget()
-            val top = XposedHelpers.callMethod(task, "getTopMostActivity") ?: return@synchronized FullscreenTarget()
-            val window = runCatching { XposedHelpers.callMethod(top, "findMainWindow") }.getOrNull()
-            val visible = if (window == null) null else runCatching {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    XposedHelpers.callMethod(window, "isRequestedVisible", WindowInsets.Type.statusBars()) as Boolean
-                } else {
-                    // Android 13 takes ITYPE_STATUS_BAR (0), not the public type mask.
-                    XposedHelpers.callMethod(window, "getRequestedVisibility", 0) as Boolean
-                }
-            }.getOrNull()
-            val turn = if (mayTurn) landscapeTurn(root, top, reverse) else 0
-            FullscreenTarget(turn, visible, if (entering && window != null) landscapeStatusInset(window) else null)
-        }
-    }.getOrElse { FullscreenTarget() }
-
-    // Resolve rotation lock and the sensor on the primary display, independently
-    // of the virtual display's bounds. Keep a fallback for older window managers.
-    private fun landscapeTurn(root: Any, top: Any, reverse: Boolean): Int {
-        val requested = runCatching { XposedHelpers.callMethod(top, "getRequestedOrientation") as Int }
-            .getOrNull() ?: return 0
-        return runCatching {
-            val display = XposedHelpers.callMethod(root, "getDisplayContent", Display.DEFAULT_DISPLAY)
-            val policy = XposedHelpers.callMethod(display, "getDisplayRotation")
-            val current = XposedHelpers.callMethod(policy, "getRotation") as Int
-            val next = XposedHelpers.callMethod(policy, "rotationForOrientation", requested, current) as Int
-            when ((next - current) and 3) {
-                Surface.ROTATION_90 -> 90
-                Surface.ROTATION_270 -> -90
-                else -> 0
-            }
-        }.getOrNull() ?: when (requested) {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> 90
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> -90
-            ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE,
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE -> if (reverse) -90 else 90
-            else -> 0
-        }
-    }
-
-    fun isTaskCurrentlyLandscape(taskId: Int): Boolean {
-        if (taskId <= 0 || !AndroidHostServices.initialized) return false
-        return runCatching {
-            val atm = XposedHelpers.getObjectField(activityManagerService, "mActivityTaskManager") ?: return@runCatching false
-            val lock = XposedHelpers.getObjectField(atm, "mGlobalLock") ?: return@runCatching false
-            synchronized(lock) {
-                val root = XposedHelpers.getObjectField(atm, "mRootWindowContainer") ?: return@synchronized false
-                val task = findTaskInRoot(root, taskId) ?: return@synchronized false
-                val taskBounds = runCatching { XposedHelpers.callMethod(task, "getBounds") as? Rect }.getOrNull()
-                if (taskBounds != null && !taskBounds.isEmpty && taskBounds.width() > taskBounds.height()) {
-                    return@synchronized true
-                }
-                val taskCfg = runCatching { XposedHelpers.callMethod(task, "getConfiguration") as? Configuration }.getOrNull()
-                if (taskCfg?.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                    return@synchronized true
-                }
-                val topAr = runCatching { XposedHelpers.callMethod(task, "getTopMostActivity") }.getOrNull()
-                if (topAr != null) {
-                    val arBounds = runCatching { XposedHelpers.callMethod(topAr, "getBounds") as? Rect }.getOrNull()
-                    if (arBounds != null && !arBounds.isEmpty && arBounds.width() > arBounds.height()) {
-                        return@synchronized true
-                    }
-                    val arCfg = runCatching { XposedHelpers.callMethod(topAr, "getConfiguration") as? Configuration }.getOrNull()
-                    if (arCfg?.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                        return@synchronized true
-                    }
-                    val reqOrient = runCatching { XposedHelpers.callMethod(topAr, "getRequestedOrientation") as? Int }.getOrNull()
-                    if (reqOrient != null && isLandscapeOrientationValue(reqOrient)) {
-                        return@synchronized true
-                    }
-                }
-                false
-            }
-        }.getOrDefault(false)
-    }
-
-    /**
-     * One consistent snapshot. A task can host activities from several packages, so its
-     * effective UID alone cannot rule out a shared foreground app. Never consume partial
-     * results if a platform lacks one of the visibility or traversal methods.
-     */
-    fun frameRateUids(displays: Set<Int>, returningTasks: Set<Int>): Map<Int, Set<Int>>? = runCatching {
-        val wm = AndroidHostServices.iWindowManager
-        val result = mutableMapOf<Int, Set<Int>>()
-        val primary = mutableSetOf<Int>()
-        result[Display.DEFAULT_DISPLAY] = primary
-
-        fun collect(owner: Any, target: MutableSet<Int>, candidates: Set<Int>? = null) {
-            val consumer = Consumer<Any> { activity ->
-                val info = XposedHelpers.getObjectField(activity, "info") as ActivityInfo
-                val uid = info.applicationInfo.uid
-                check(uid > 0)
-                if (uid in target) return@Consumer
-                if (candidates != null) {
-                    // Only query visibility for apps also present on a managed display.
-                    if (uid !in candidates) return@Consumer
-                    if (!(XposedHelpers.callMethod(activity, "isVisible") as Boolean) &&
-                        !(XposedHelpers.callMethod(activity, "isVisibleRequested") as Boolean)
-                    ) return@Consumer
-                }
-                target.add(uid)
-            }
-            XposedHelpers.callMethod(owner, "forAllActivities", consumer)
-        }
-
-        synchronized(XposedHelpers.getObjectField(wm, "mGlobalLock")) {
-            val root = XposedHelpers.getObjectField(wm, "mRoot")
-            for (id in displays) {
-                val dc = XposedHelpers.callMethod(root, "getDisplayContent", id) ?: return@synchronized null
-                val uids = mutableSetOf<Int>()
-                collect(dc, uids)
-                result[id] = uids
-            }
-            val candidates = result.values.flatMapTo(mutableSetOf()) { it }
-            if (candidates.isEmpty()) return@synchronized result
-            val dc = XposedHelpers.callMethod(root, "getDisplayContent", Display.DEFAULT_DISPLAY)
-                ?: return@synchronized null
-            collect(dc, primary, candidates)
-            // A task-stack notification may precede the change in requested visibility.
-            for (taskId in returningTasks) {
-                val task = findTaskInRoot(root, taskId) ?: return@synchronized null
-                collect(task, primary)
-            }
-            result
-        }
-    }.getOrNull()
 }

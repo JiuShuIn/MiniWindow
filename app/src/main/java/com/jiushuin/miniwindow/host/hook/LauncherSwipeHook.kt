@@ -1,11 +1,9 @@
 package com.jiushuin.miniwindow.host.hook
 
-import android.animation.ValueAnimator
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
-import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
@@ -27,10 +25,9 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.util.concurrent.Executors
 import com.jiushuin.miniwindow.core.SwipeArbiter
+import com.jiushuin.miniwindow.core.SwipePrewarm
 import com.jiushuin.miniwindow.core.SwipeProgress
 import com.jiushuin.miniwindow.core.WindowGeometry
-import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -38,9 +35,9 @@ object LauncherSwipeHook {
 
     private const val TAG = "LauncherSwipeHook"
     private const val RECENTS_FINISH_FALLBACK_MS = 1400L
-    private const val TARGET_RECT_CLEAR_FALLBACK_MS = 1200L
     private const val TOUCH_ANCHOR_MAX_AGE_MS = 1500L
     private const val TARGET_CACHE_TTL_MS = 5000L
+    private const val CONFIGURATION_KERNEL = 90
     private const val TARGET_PACKAGE = BuildConfig.APPLICATION_ID
 
     private val swipePrompt = LauncherSwipePrompt { getRecentsViewCached(it) as? View }
@@ -48,9 +45,7 @@ object LauncherSwipeHook {
         Thread(r, "MiniWindow-Launcher").apply { isDaemon = true }
     }
     @Volatile
-    private var cachedPortraitTargetW = 0
-    @Volatile
-    private var cachedLandscapeTargetW = 0
+    private var cachedWidths: IntArray? = null
     @Volatile
     private var lastTargetCacheMs = 0L
     private var hintDismissed = false
@@ -60,102 +55,8 @@ object LauncherSwipeHook {
     private var thresholdArmed = false
     @Volatile
     private var cachedHomeTarget: Any? = null
-    @Volatile
-    private var activeFreeformTargetRect: RectF? = null
-    @Volatile
-    private var activeFreeformEndRadiusPx = 0f
-    @Volatile private var activeCropAnchor = .5f
-    @Volatile private var activeCropStart = .5f
-    @Volatile
-    private var activeSwipeTaskId: Int = -1
-    private var revealRequested = false
-    private var finishSpring: (() -> Unit)? = null
     private var gestureInProgress: SwipeArbiter.Gesture? = null
-    private var prewarmedTask = -1
-    // Each Quickstep runner owns its crop and start bounds. Never mutate the spring's own rectangle.
-    private class SpringFrame(val crop: RectF, start: RectF?, homeToWindow: Matrix?) {
-        val swapped = start != null && WindowGeometry.swappedSwipeAxes(
-            crop.width(), crop.height(), start.width(), start.height())
-        private val origin = start?.let { RectF(it) }
-        private val displayed = RectF(start ?: crop)
-        private val durationScale = ValueAnimator.getDurationScale()
-        private val releaseMs = SystemClock.uptimeMillis()
-        private var previousMs = releaseMs
-        // Quickstep maps the home rectangle to the app, then uses the axis-
-        // aligned bounds. Restore the lost direction on the real task layer.
-        private val turn = if (swapped && homeToWindow != null) {
-            val axis = floatArrayOf(1f, 0f)
-            homeToWindow.mapVectors(axis)
-            when {
-                axis[1] < -.5f -> -90f
-                axis[1] > .5f -> 90f
-                else -> 0f
-            }
-        } else 0f
-        private var applied = false
-        private var turnFraction = 0f
-        private var turnDistance = Float.POSITIVE_INFINITY
-
-        private fun landscapeMotion(target: RectF): Boolean {
-            if (origin == null || crop.width() <= crop.height()) return false
-            return if (swapped) turn != 0f && target.width() < target.height()
-            else target.width() > target.height()
-        }
-
-        fun bounds(current: RectF, progress: Float, target: RectF): RectF {
-            val from = origin ?: return current
-            val now = SystemClock.uptimeMillis()
-            applied = false
-            if (landscapeMotion(target)) {
-                // A landscape launcher needs the same timing, but no early
-                // shift towards the middle to clear a rotating corner.
-                val t = WindowGeometry.swipeTurnFraction(now - releaseMs, durationScale)
-                turnFraction = t
-                val across = if (swapped) WindowGeometry.swipeAcrossShortSide(t) else t
-                val x = from.centerX() + (target.centerX() - from.centerX()) * across
-                val y = from.centerY() + (target.centerY() - from.centerY()) * t
-                val hw = (from.width() + (target.width() - from.width()) * t) * .5f
-                val hh = (from.height() + (target.height() - from.height()) * t) * .5f
-                displayed.set(x - hw, y - hh, x + hw, y + hh)
-                return displayed
-            }
-            val follow = WindowGeometry.swipeFollowFraction(now - previousMs, durationScale)
-            previousMs = now
-            val w = WindowGeometry.swipeDisplacementWeight(progress)
-            fun edge(last: Float, start: Float, end: Float) =
-                last + (start + (end - start) * w - last) * follow
-            displayed.set(
-                edge(displayed.left, from.left, current.left),
-                edge(displayed.top, from.top, current.top),
-                edge(displayed.right, from.right, current.right),
-                edge(displayed.bottom, from.bottom, current.bottom),
-            )
-            return displayed
-        }
-
-        fun turnTask(matrix: Matrix, rect: RectF, target: RectF) {
-            if (applied || turn == 0f || turnFraction <= 0f || rect.isEmpty || target.width() >= target.height()) return
-            applied = true
-            val x = rect.centerX()
-            val y = rect.centerY()
-            val middle = target.centerX()
-            WindowGeometry.swipeTurn(rect.width(), rect.height(), y, middle * 2f, turnFraction, turnDistance) { scale, dy ->
-                turnDistance = abs(y + dy - middle)
-                matrix.postScale(scale, scale, x, y)
-                matrix.postRotate(turn * turnFraction, x, y)
-                matrix.postTranslate(0f, dy)
-            }
-        }
-
-        fun aligned(target: RectF, progress: Float): Boolean {
-            if (landscapeMotion(target) && turnFraction < 1f) return false
-            val dx = max(abs(displayed.left - target.left), abs(displayed.right - target.right))
-            val dy = max(abs(displayed.top - target.top), abs(displayed.bottom - target.bottom))
-            return WindowGeometry.swipeAligned(progress, max(dx, dy), min(target.width(), target.height()))
-        }
-    }
-
-    private val springFrames = java.util.WeakHashMap<Any, SpringFrame>()
+    private var preview: Preview? = null
     private val swipes = SwipeArbiter()
     @Volatile
     private var gestureStartedInLandscape = false
@@ -193,10 +94,10 @@ object LauncherSwipeHook {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var pendingFreeformLaunch: Runnable? = null
-    private var clearTargetRectRunnable: Runnable? = null
-    private var postLiftPromptCleanup: Runnable? = null
     private var activeHandlerRef: WeakReference<Any>? = null
+    private val animation = LauncherSwipeAnimation(mainHandler, bridgeExecutor, swipes) { activeHandlerRef?.get() }
+    private var pendingFreeformLaunch: Runnable? = null
+    private var postLiftPromptCleanup: Runnable? = null
 
     @Volatile
     private var isFingerDown = false
@@ -216,8 +117,9 @@ object LauncherSwipeHook {
         cancelPostLiftCleanup()
         postLiftPromptCleanup = Runnable {
             postLiftPromptCleanup = null
-            if (!isFingerDown && swipePrompt.visible) {
+            if (!isFingerDown) {
                 cancelPrewarm()
+                if (!swipePrompt.visible) return@Runnable
                 hintDismissed = true
                 thresholdArmed = false
                 hintHapticFired = false
@@ -240,7 +142,7 @@ object LauncherSwipeHook {
             HostLog.e("$TAG init failed", it)
         }
         runCatching {
-            hookQuickstepHandoffAnimations()
+            animation.install()
         }.onFailure {
             HostLog.w("$TAG: hookQuickstepHandoffAnimations failed", it)
         }
@@ -248,17 +150,24 @@ object LauncherSwipeHook {
 
     private fun refreshBridgeCacheAsync() {
         val now = SystemClock.uptimeMillis()
-        val hasCache = cachedPortraitTargetW > 0 && cachedLandscapeTargetW > 0
+        val hasCache = cachedWidths != null
         if (now - lastTargetCacheMs < (if (hasCache) TARGET_CACHE_TTL_MS else 500L)) return
         lastTargetCacheMs = now
         bridgeExecutor.execute {
             runCatching {
                 val mgr = ShellWindowConnection.connect() ?: return@execute
-                val pw = runCatching { mgr.getSwipeTargetWidthPx(false) }.getOrDefault(0)
-                val lw = runCatching { mgr.getSwipeTargetWidthPx(true) }.getOrDefault(0)
-                if (pw > 0) cachedPortraitTargetW = pw
-                if (lw > 0) cachedLandscapeTargetW = lw
-                runCatching { mgr.appLanguage }.getOrNull()?.let(HostStrings::setLanguageTag)
+                // Resolve capabilities on the bridge worker before the release animation.
+                val version = runCatching { animation.hostVersion(mgr) }.getOrDefault(0)
+                val widths = IntArray(2)
+                val language = if (version >= CONFIGURATION_KERNEL) {
+                    mgr.getSwipeConfiguration(widths)
+                } else {
+                    widths[0] = mgr.getSwipeTargetWidthPx(false)
+                    widths[1] = mgr.getSwipeTargetWidthPx(true)
+                    runCatching { mgr.appLanguage }.getOrNull()
+                }
+                if (widths[0] > 0 && widths[1] > 0) cachedWidths = widths
+                language?.let(HostStrings::setLanguageTag)
             }
         }
     }
@@ -280,7 +189,7 @@ object LauncherSwipeHook {
         }.getOrDefault(false)
     }
 
-    private fun isRecentsOrientedLandscape(handler: Any): Boolean {
+    private fun gestureWide(handler: Any, gesture: SwipeArbiter.Gesture, startedWide: Boolean): Boolean {
         val orientedState = runCatching {
             val f = findFieldCached(handler, "mRecentsOrientedState", mRecentsOrientedStateField)?.also {
                 mRecentsOrientedStateField = it
@@ -289,11 +198,15 @@ object LauncherSwipeHook {
         }.getOrNull() ?: runCatching {
             val rv = getRecentsViewCached(handler) ?: return@runCatching null
             XposedHelpers.callMethod(rv, "getPagedViewOrientedState")
-        }.getOrNull() ?: return false
+        }.getOrNull() ?: return gesture.sourceWide(null, startedWide)
         val displayRot = runCatching { XposedHelpers.callMethod(orientedState, "getDisplayRotation") as Int }.getOrDefault(0)
-        val touchRot = runCatching { XposedHelpers.callMethod(orientedState, "getTouchRotation") as Int }.getOrDefault(0)
-        return displayRot == Surface.ROTATION_90 || displayRot == Surface.ROTATION_270 ||
-            touchRot == Surface.ROTATION_90 || touchRot == Surface.ROTATION_270
+        val touchWide = when (runCatching { XposedHelpers.callMethod(orientedState, "getTouchRotation") }.getOrNull()) {
+            Surface.ROTATION_90, Surface.ROTATION_270 -> true
+            Surface.ROTATION_0, Surface.ROTATION_180 -> false
+            else -> null
+        }
+        return gesture.sourceWide(touchWide, startedWide) ||
+            displayRot == Surface.ROTATION_90 || displayRot == Surface.ROTATION_270
     }
 
     private fun hookSwipeTouchAnchor() {
@@ -365,6 +278,7 @@ object LauncherSwipeHook {
         val x: Int,
         val y: Int,
         val wide: Boolean,
+        val screen: Rect,
     )
 
     /** Resolve Quickstep constants once at installation, outside gesture processing. */
@@ -392,8 +306,8 @@ object LauncherSwipeHook {
                 hintDismissed = false
                 lastObservedProgress = -1f
                 val context = (getRecentsViewCached(handler) as? View)?.context
-                gestureStartedInLandscape = touchDownLandscape || isRecentsOrientedLandscape(handler) ||
-                    isDisplay0Landscape(context) || isContextLandscape(context)
+                gestureStartedInLandscape = gestureWide(handler, gesture, touchDownLandscape) ||
+                    isDisplay0Landscape(context) || screenBounds(context).run { width() > height() }
                 val state = getGestureStateCached(handler) ?: return@after
                 val onChosen = Runnable {
                     if (!swipes.current(gesture)) return@Runnable
@@ -479,6 +393,7 @@ object LauncherSwipeHook {
                     after {
                         if (activeHandlerRef?.get() !== it.thisObject) return@after
                         if (!thresholdArmed && readProgress(it.thisObject) < SwipeProgress.ENTER) {
+                            cancelPrewarm()
                             hintDismissed = true
                             hintHapticFired = false
                             swipePrompt.hide(immediate = false)
@@ -488,182 +403,6 @@ object LauncherSwipeHook {
             HostLog.d("$TAG: hooked AbsSwipeUpHandler.onGestureEnded")
         }.onFailure {
             HostLog.d("$TAG: onGestureEnded hook failed", it)
-        }
-    }
-
-    private fun hookQuickstepHandoffAnimations() {
-        runCatching {
-            val lshClass = loadClass("com.android.quickstep.LauncherSwipeHandlerV2")
-            runCatching {
-                methods(lshClass, "findWorkspaceView")
-                    .takeIf { it.isNotEmpty() }
-                    ?.observeAll {
-                        before { param ->
-                            if (activeFreeformTargetRect != null) {
-                                param.result = null
-                            }
-                        }
-                    }
-                HostLog.d("$TAG: hooked LauncherSwipeHandlerV2.findWorkspaceView")
-            }.onFailure {
-                HostLog.w("$TAG: findWorkspaceView hook failed", it)
-            }
-            val fallbackFactoryClass = loadClass("com.android.quickstep.LauncherSwipeHandlerV2\$2")
-            val taskViewClass = loadClass("com.android.quickstep.views.TaskView")
-            val fallbackCtor = fallbackFactoryClass.getDeclaredConstructor(lshClass, taskViewClass).apply {
-                isAccessible = true
-            }
-            methods(lshClass, "createHomeAnimationFactory")
-                .first()
-                .observe {
-                    before { param ->
-                        if (activeFreeformTargetRect == null) return@before
-                        val container = XposedHelpers.getObjectField(param.thisObject, "mContainer")
-                        if (container == null) return@before
-                        // Pass null taskView so SpringAnimationRunner always animates the live leash directly.
-                        runCatching {
-                            param.result = fallbackCtor.newInstance(param.thisObject, null)
-                        }
-                    }
-                }
-            HostLog.d("$TAG: hooked LauncherSwipeHandlerV2.createHomeAnimationFactory")
-            runCatching {
-                methods(lshClass, "finishRecentsControllerToHome")
-                    .takeIf { it.isNotEmpty() }
-                    ?.observeAll {
-                        before {
-                            revealPreparedBeforeLeashTeardown()
-                        }
-                    }
-                HostLog.d("$TAG: hooked LauncherSwipeHandlerV2.finishRecentsControllerToHome")
-            }.onFailure {
-                HostLog.w("$TAG: finishRecentsControllerToHome hook failed", it)
-            }
-        }.onFailure {
-            HostLog.w("$TAG: createHomeAnimationFactory hook failed", it)
-        }
-
-        runCatching {
-            val runnerClass = loadClass("com.android.quickstep.SwipeUpAnimationLogic\$SpringAnimationRunner")
-            val floatCrop = XposedHelpers.findField(runnerClass, "mCropRectF")
-            val pixelCrop = runCatching { XposedHelpers.findField(runnerClass, "mCropRect") }.getOrNull()
-            val homeMap = runCatching {
-                val map = XposedHelpers.findField(runnerClass, "mHomeToWindowPositionMap")
-                val matrix = XposedHelpers.findField(runnerClass, "mMatrix")
-                val bounds = XposedHelpers.findField(runnerClass, "mWindowCurrentRect")
-                // onUpdate has built the crop and scale at this point. Compose
-                // the turn before the launcher submits that same transaction.
-                methods(runnerClass, "onBuildTargetParams", 3).first().observe {
-                    before { param ->
-                        val target = activeFreeformTargetRect ?: return@before
-                        val runner = param.thisObject
-                        val frame = synchronized(springFrames) { springFrames[runner] } ?: return@before
-                        if (frame.swapped) frame.turnTask(matrix.get(runner) as Matrix, bounds.get(runner) as RectF, target)
-                    }
-                }
-                map
-            }.getOrNull()
-            methods(runnerClass, "onUpdate", 2)
-                .first()
-                .observe {
-                    before { param ->
-                        val targetRect = activeFreeformTargetRect ?: return@before
-                        val progress = (param.args.getOrNull(1) as? Float)?.coerceIn(0f, 1f) ?: return@before
-                        val runner = param.thisObject ?: return@before
-                        val cropRectF = floatCrop.get(runner) as? RectF ?: return@before
-                        val cropRect = pixelCrop?.get(runner) as? Rect
-                        val current = (param.args.firstOrNull() as? RectF)?.takeUnless { it.isEmpty }
-                        val frame = synchronized(springFrames) {
-                            springFrames.getOrPut(runner) {
-                                SpringFrame(RectF(cropRectF), current, homeMap?.get(runner) as? Matrix)
-                            }
-                        }
-                        val initial = frame.crop
-                        if (initial.isEmpty || targetRect.isEmpty) return@before
-                        // The release fling is tuned for a shrinking app icon. Reduce its
-                        // initial displacement while keeping the launcher's timing and endpoint.
-                        val rect = current?.let { frame.bounds(it, progress, targetRect) }
-                        if (rect != null) param.args[0] = rect
-                        if (!revealRequested && rect != null && frame.aligned(targetRect, progress)) {
-                            revealPreparedBeforeLeashTeardown(shortenTail = true)
-                        }
-                        val width = rect?.width() ?: (initial.width() + (targetRect.width() - initial.width()) * progress)
-                        val height = rect?.height() ?: (initial.height() + (targetRect.height() - initial.height()) * progress)
-                        // Quickstep maps the home rectangle back to the app display
-                        // after this callback. The crop is already in task axes.
-                        WindowGeometry.frameCrop(initial.width(), initial.height(),
-                            if (frame.swapped) height else width, if (frame.swapped) width else height,
-                            activeCropAnchor, activeCropStart) { l, t, r, b ->
-                            cropRectF.set(initial.left + l, initial.top + t, initial.left + r, initial.top + b)
-                            if (cropRect != null) cropRectF.round(cropRect)
-                        }
-                    }
-                }
-            HostLog.d("$TAG: hooked SpringAnimationRunner.onUpdate")
-        }.onFailure {
-            HostLog.w("$TAG: SpringAnimationRunner.onUpdate hook failed", it)
-        }
-
-        runCatching {
-            val logicClass = loadClass("com.android.quickstep.SwipeUpAnimationLogic")
-            val factory = methods(logicClass, "getWindowAnimationToHomeInternal").first()
-            val end = factory.returnType.takeIf { it.name == "com.android.quickstep.util.RectFSpringAnim" }
-                ?.let { runCatching { it.getMethod("end") }.getOrNull() }
-            factory.observe {
-                before { param ->
-                    val rect = activeFreeformTargetRect ?: return@before
-                    if (param.args.getOrNull(1) is RectF) param.args[1] = RectF(rect)
-                }
-                after { param ->
-                    val target = activeFreeformTargetRect ?: return@after
-                    val animation = param.result ?: return@after
-                    if (end == null || param.thisObject !== activeHandlerRef?.get() || param.args.getOrNull(1) != target) return@after
-                    // Use the spring's own completion path. Recents still owns its task and
-                    // provides the same completion callback for both fast and normal exits.
-                    finishSpring = { end.invoke(animation) }
-                }
-            }
-            HostLog.d("$TAG: hooked SwipeUpAnimationLogic.getWindowAnimationToHomeInternal")
-        }.onFailure {
-            HostLog.w("$TAG: getWindowAnimationToHomeInternal hook failed", it)
-        }
-
-        runCatching {
-            val factoryClass = loadClass("com.android.quickstep.SwipeUpAnimationLogic\$HomeAnimationFactory")
-            methods(factoryClass, "getWindowAlpha")
-                .first()
-                .observe {
-                    before { param ->
-                        if (activeFreeformTargetRect != null) {
-                            param.result = 1.0f
-                        }
-                    }
-                }
-            methods(factoryClass, "getEndRadius")
-                .first()
-                .observe {
-                    before { param ->
-                        if (activeFreeformTargetRect != null) {
-                            param.result = activeFreeformEndRadiusPx
-                        }
-                    }
-                }
-            runCatching {
-                methods(factoryClass, "getWindowTargetRect")
-                    .takeIf { it.isNotEmpty() }
-                    ?.observeAll {
-                        before { param ->
-                            val rect = activeFreeformTargetRect ?: return@before
-                            param.result = RectF(rect)
-                        }
-                    }
-                HostLog.d("$TAG: hooked HomeAnimationFactory.getWindowTargetRect")
-            }.onFailure {
-                HostLog.w("$TAG: getWindowTargetRect hook failed", it)
-            }
-            HostLog.d("$TAG: hooked HomeAnimationFactory alpha/radius")
-        }.onFailure {
-            HostLog.w("$TAG: HomeAnimationFactory hook failed", it)
         }
     }
 
@@ -691,7 +430,7 @@ object LauncherSwipeHook {
                     }
                 }
             } else if (progress < SwipeProgress.EXIT) {
-                cancelPrewarm()
+                if (thresholdArmed) preview?.retreat()
                 thresholdArmed = false
                 hintHapticFired = false
                 armed = false
@@ -700,7 +439,7 @@ object LauncherSwipeHook {
             }
             prompt.updateState(parallaxX, pullFraction, armed)
         } else {
-            cancelPrewarm()
+            if (thresholdArmed) preview?.retreat()
             thresholdArmed = false
             hintHapticFired = false
             if (progress < SwipeProgress.HIDE && swipePrompt.visible) {
@@ -722,15 +461,16 @@ object LauncherSwipeHook {
         } else 0f
     }
 
-    private fun resolveDrop(handler: Any, recents: View): Drop? {
+    private fun resolveDrop(gesture: SwipeArbiter.Gesture, handler: Any, recents: View): Drop? {
         val tile = XposedHelpers.callMethod(recents, "getRunningTaskView") ?: return null
         val task = readRecent(tile) ?: return null
         val (x, y) = resolveDropAnchor(handler)
-        val dm = recents.resources.displayMetrics
-        val wide = gestureStartedInLandscape || touchDownLandscape || isRecentsOrientedLandscape(handler) ||
-            isDisplay0Landscape(recents.context) || isContextLandscape(recents.context) ||
-            x > min(dm.widthPixels, dm.heightPixels)
-        return Drop(task, x, y, wide)
+        // Use the same window metrics for the orientation and geometry of this drop.
+        val screen = screenBounds(recents.context)
+        val wide = gestureWide(handler, gesture, gestureStartedInLandscape || touchDownLandscape) ||
+            screen.width() > screen.height() || x > min(screen.width(), screen.height()) ||
+            isDisplay0Landscape(recents.context)
+        return Drop(task, x, y, wide, screen)
     }
 
     private fun sendPreparation(gesture: SwipeArbiter.Gesture, target: Drop, rect: RectF) {
@@ -749,21 +489,72 @@ object LauncherSwipeHook {
         }
     }
 
+    // A single callback per gesture handles both long holds and a brief reversal at
+    // the threshold. Never renew from motion events or retain a launcher View here.
+    private class Preview(
+        val gesture: SwipeArbiter.Gesture,
+        val target: Drop,
+        private val bounds: RectF,
+    ) : Runnable {
+        private val lease = SwipePrewarm(SystemClock.uptimeMillis())
+
+        fun start() {
+            sendPreparation(gesture, target, bounds)
+            schedule()
+        }
+
+        fun retreat() {
+            if (!isFingerDown) return cancelPrewarm()
+            lease.retreat(SystemClock.uptimeMillis())
+            schedule()
+        }
+
+        fun rearm(): Boolean {
+            if (!lease.rearm(SystemClock.uptimeMillis())) return false
+            schedule()
+            return true
+        }
+
+        private fun schedule() {
+            mainHandler.removeCallbacks(this)
+            mainHandler.postAtTime(this, lease.nextCheckMs)
+        }
+
+        override fun run() {
+            if (preview !== this || !swipes.current(gesture)) return
+            val now = SystemClock.uptimeMillis()
+            if (lease.expired(now)) return cancelPrewarm()
+            // A valid drop can arrive just after ACTION_UP. Leave the existing
+            // preview in place until onDrop or post-lift cleanup consumes it.
+            if (!isFingerDown || activeHandlerRef?.get() == null || hintDismissed) return
+            if (lease.renew(now)) sendPreparation(gesture, target, bounds)
+            schedule()
+        }
+    }
+
     private fun prewarm(handler: Any) {
         val gesture = gestureInProgress ?: return
         val recents = getRecentsViewCached(handler) as? View ?: return
-        val target = resolveDrop(handler, recents) ?: return
-        if (target.source.id <= 0 || prewarmedTask > 0) return
-        val rect = dropGeometry(recents.context, target.x, target.y, target.wide).bounds
-        prewarmedTask = target.source.id
-        sendPreparation(gesture, target, rect)
+        val target = resolveDrop(gesture, handler, recents) ?: return
+        preview?.let {
+            if (it.gesture === gesture && it.target.source == target.source &&
+                it.target.wide == target.wide && it.rearm()) return
+            cancelPrewarm()
+        }
+        if (target.source.id <= 0) return
+        val rect = dropGeometry(recents.context, target).bounds
+        val next = Preview(gesture, target, rect)
+        preview = next
+        next.start()
     }
 
-    private fun cancelPrewarm() {
-        val task = prewarmedTask
-        if (task <= 0) return
-        prewarmedTask = -1
-        bridgeExecutor.execute { runCatching { ShellWindowConnection.peek()?.cancelSwipeWindow(task) } }
+    private fun cancelPrewarm(keep: Drop? = null) {
+        val old = preview ?: return
+        preview = null
+        mainHandler.removeCallbacks(old)
+        val task = old.target.source
+        if (keep?.source == task && keep.wide == old.target.wide) return
+        bridgeExecutor.execute { runCatching { ShellWindowConnection.peek()?.cancelSwipeWindow(task.id) } }
     }
 
     private fun abortSwipe() {
@@ -778,40 +569,8 @@ object LauncherSwipeHook {
         swipes.cancel()?.let { id ->
             bridgeExecutor.execute { runCatching { ShellWindowConnection.connect()?.cancelSwipeWindow(id) } }
         }
-        clearTargetRectSoon(immediate = true)
+        animation.clear()
         swipePrompt.hide(immediate = true)
-    }
-
-    private fun revealPreparedBeforeLeashTeardown(shortenTail: Boolean = false) {
-        val rect = activeFreeformTargetRect ?: return
-        val taskId = activeSwipeTaskId
-        val gesture = gestureInProgress ?: return
-        if (revealRequested || taskId <= 0) return
-        revealRequested = true
-        val finish = finishSpring.takeIf { shortenTail }
-        fun request(attempt: Int) {
-            bridgeExecutor.execute {
-                if (!swipes.current(gesture) || (attempt > 0 && activeFreeformTargetRect !== rect)) return@execute
-                val submitted = runCatching {
-                    val host = ShellWindowConnection.peek() ?: return@runCatching false
-                    val ready = host.revealSwipeWindow(taskId, rect.left.roundToInt(),
-                        rect.top.roundToInt(), rect.width().roundToInt(), rect.height().roundToInt())
-                    // Through build 40 this call only acknowledged receipt of a request.
-                    ready && finish != null && host.versionCode >= 41
-                }.getOrDefault(false)
-                if (finish == null) return@execute
-                mainHandler.postDelayed({
-                    if (gestureInProgress !== gesture || activeFreeformTargetRect !== rect || finishSpring !== finish) {
-                        return@postDelayed
-                    }
-                    if (submitted) {
-                        finishSpring = null
-                        runCatching(finish).onFailure { HostLog.d("Quickstep spring already finished", it) }
-                    } else if (attempt < 3) request(attempt + 1)
-                }, if (submitted) 0L else 16L)
-            }
-        }
-        request(0)
     }
 
     private fun onDrop(gesture: SwipeArbiter.Gesture, handler: Any, state: Any, home: Any, finished: Int?, animFinished: Int?) {
@@ -820,45 +579,37 @@ object LauncherSwipeHook {
         hintDismissed = true
         if (!accepted) {
             cancelPrewarm()
-            clearTargetRectSoon(immediate = true)
+            animation.clear()
             swipePrompt.hide(immediate = false)
             return
         }
         val recents = getRecentsViewCached(handler) as? View ?: return abortSwipe()
-        val target = resolveDrop(handler, recents) ?: return abortSwipe()
-        val (task, x, y, wide) = target
+        val target = resolveDrop(gesture, handler, recents) ?: return abortSwipe()
+        val task = target.source
         if (!swipes.prepare(gesture, task.id)) return
-        if (prewarmedTask != task.id) cancelPrewarm()
-        prewarmedTask = -1
+        cancelPrewarm(keep = target)
         val context = recents.context
-        val (snappedRect, endRadius, cropAnchor, start) = dropGeometry(context, x, y, wide)
-        activeCropAnchor = cropAnchor
-        activeCropStart = start
-        activeFreeformEndRadiusPx = endRadius
-        activeFreeformTargetRect = snappedRect
-        activeSwipeTaskId = task.id
-        revealRequested = false
-        finishSpring = null
-        clearTargetRectSoon(immediate = false)
+        val geometry = dropGeometry(context, target)
+        animation.begin(gesture, task.id, geometry)
         swipePrompt.hide(immediate = false, shrink = true)
 
         // The same serial executor sends final bounds, reveal and commit in order.
-        sendPreparation(gesture, target, snappedRect)
+        sendPreparation(gesture, target, geometry.bounds)
         if (runCatching { XposedHelpers.callMethod(state, "getEndTarget") }.getOrNull() != home) {
             XposedHelpers.callMethod(state, "setEndTarget", home)
         }
         if (animFinished != null) {
             runCatching {
                 XposedHelpers.callMethod(state, "runOnceAtState", animFinished, Runnable {
-                    if (swipes.current(gesture)) revealPreparedBeforeLeashTeardown()
+                    if (swipes.current(gesture)) animation.reveal()
                 })
             }
         }
         val complete = Runnable {
             if (!swipes.commit(gesture)) return@Runnable
             cancelPendingLaunch()
-            revealPreparedBeforeLeashTeardown()
-            clearTargetRectSoon(immediate = true)
+            animation.reveal()
+            animation.clear()
             commitDrop(context, target, gesture)
         }
         if (finished == null) return complete.run()
@@ -894,69 +645,27 @@ object LauncherSwipeHook {
         }
     }
 
-    private fun clearTargetRectSoon(immediate: Boolean) {
-        clearTargetRectRunnable?.let(mainHandler::removeCallbacks)
-        clearTargetRectRunnable = null
-        if (immediate) {
-            activeFreeformTargetRect = null
-            activeSwipeTaskId = -1
-            finishSpring = null
-            revealRequested = false
-            return
-        }
-        clearTargetRectRunnable = Runnable {
-            activeFreeformTargetRect = null
-            activeSwipeTaskId = -1
-            finishSpring = null
-            revealRequested = false
-            clearTargetRectRunnable = null
-        }.also {
-            mainHandler.postDelayed(it, TARGET_RECT_CLEAR_FALLBACK_MS)
-        }
-    }
-
     private fun cancelPendingLaunch() {
         pendingFreeformLaunch?.let(mainHandler::removeCallbacks)
         pendingFreeformLaunch = null
     }
 
-    private fun isContextLandscape(context: Context?): Boolean {
-        if (context != null) {
-            val wm = context.getSystemService(WindowManager::class.java)
-            if (wm != null) {
-                val bounds = runCatching { wm.maximumWindowMetrics.bounds }.getOrNull()
-                if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
-                    return bounds.width() > bounds.height()
-                }
-            }
-            val dm = context.resources.displayMetrics
-            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
-                return dm.widthPixels > dm.heightPixels
-            }
-        }
-        val sysDm = Resources.getSystem().displayMetrics
-        return sysDm.widthPixels > sysDm.heightPixels
+    private fun screenBounds(context: Context?): Rect {
+        val wm = context?.getSystemService(WindowManager::class.java)
+        val bounds = runCatching { wm?.maximumWindowMetrics?.bounds }.getOrNull()
+        if (bounds != null && !bounds.isEmpty) return bounds
+        val dm = context?.resources?.displayMetrics?.takeIf { it.widthPixels > 0 && it.heightPixels > 0 }
+            ?: Resources.getSystem().displayMetrics
+        return Rect(0, 0, dm.widthPixels, dm.heightPixels)
     }
 
-    private data class DropGeometry(
-        val bounds: RectF, val sourceRadius: Float, val cropAnchor: Float, val cropStart: Float,
-    )
-
-    private fun dropGeometry(
-        context: Context,
-        anchorX: Int,
-        anchorY: Int,
-        isLandscape: Boolean
-    ): DropGeometry {
+    private fun dropGeometry(context: Context, target: Drop): LauncherSwipeAnimation.Geometry {
+        val (_, anchorX, anchorY, isLandscape, bounds) = target
         val dp = context.resources.displayMetrics.density
-        val wm = context.getSystemService(WindowManager::class.java)
-        val bounds = if (wm != null) {
-            runCatching { wm.maximumWindowMetrics.bounds }.getOrNull()
-        } else null
-        val screenW = bounds?.width()?.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
-        val screenH = bounds?.height()?.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
+        val screenW = bounds.width()
+        val screenH = bounds.height()
 
-        val cached = if (isLandscape) cachedLandscapeTargetW else cachedPortraitTargetW
+        val cached = cachedWidths?.get(if (isLandscape) 1 else 0) ?: 0
         val size = WindowGeometry.swipeSize(screenW, screenH, dp, isLandscape, cached)
         val w = size.width and -2
         val h = size.height and -2
@@ -994,7 +703,7 @@ object LauncherSwipeHook {
         val scale = WindowGeometry.coverScale(rect.width(), rect.height(), screenW, screenH)
         val start = WindowGeometry.swipeAnchorX(isLandscape,
             context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-        return DropGeometry(rect, WindowGeometry.radius(rect.width(), rect.height(), fraction) / scale,
+        return LauncherSwipeAnimation.Geometry(rect, WindowGeometry.radius(rect.width(), rect.height(), fraction) / scale,
             WindowGeometry.swipeAnchor(screenW, screenH, w, h, statusBarH), start)
     }
 

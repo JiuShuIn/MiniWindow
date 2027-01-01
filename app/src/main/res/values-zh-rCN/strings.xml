@@ -79,16 +79,12 @@
     <string name="layout_landscape_ratio">横屏窗口比例</string>
     <string name="layout_mini_ratio">迷你窗比例</string>
     <string name="layout_group_behavior">窗口行为</string>
-    <string name="layout_lock_rotation">锁定小窗方向</string>
-    <string name="layout_lock_rotation_subtitle">忽略应用自动横竖屏请求，仍可点菜单旋转</string>
-    <string name="layout_reset_overlay">重置位置与大小</string>
-    <string name="layout_reset_overlay_summary">清除记住的窗口宽度、层叠顺序与侧边栏位置</string>
-    <string name="layout_reset_overlay_message">清除已保存的小窗默认宽度记忆、层叠序号与侧边栏纵坐标。</string>
-    <string name="layout_reset_overlay_confirm">重置</string>
-    <string name="layout_reset_overlay_done">已重置位置与大小</string>
+    <string name="layout_always_show_rotate">始终显示旋转按钮</string>
+    <string name="layout_always_show_rotate_subtitle">默认隐藏单方向应用的旋转按钮，开启后对所有应用显示</string>
     <string name="layout_reset_defaults_title">恢复默认参数</string>
-    <string name="layout_reset_defaults_message">将多窗数量上限、窗口比例、方向锁定与记住的位置恢复为默认值。</string>
+    <string name="layout_reset_defaults_message">将多窗数量上限、窗口比例、旋转按钮设置与记住的位置恢复为默认值。</string>
     <string name="layout_reset_defaults_done">已恢复默认布局</string>
+    <string name="layout_reset_local_only">已恢复本地设置，窗口服务尚未同步</string>
 
     <!-- 帧率与性能 -->
     <string name="fps_title">帧率与性能</string>
@@ -135,6 +131,8 @@
     <string name="notify_need_listener_title">需要通知使用权</string>
     <string name="notify_need_listener_message">授权通知使用权后，可为选定应用通知添加小窗打开按钮。</string>
     <string name="notify_enabled_toast">通知接管已开启</string>
+    <string name="notify_post_title">需要允许发送通知</string>
+    <string name="notify_post_message">请允许 MiniWindow 发送通知，并开启小窗应用通知渠道，再重新开启通知接管。</string>
     <string name="notify_target_apps">接管通知应用</string>
 
     <!-- 外观 -->
@@ -150,6 +148,13 @@
     <string name="appearance_group_app">应用界面</string>
     <string name="appearance_live_blur">实时渐进模糊</string>
     <string name="appearance_live_blur_subtitle">关闭后顶底栏使用平滑渐变</string>
+    <string name="appearance_theme">深色模式</string>
+    <string name="appearance_theme_system">跟随系统</string>
+    <string name="appearance_theme_system_summary">与 Android 系统深色模式保持一致</string>
+    <string name="appearance_theme_dark">深色</string>
+    <string name="appearance_theme_dark_summary">始终使用深色外观</string>
+    <string name="appearance_theme_light">浅色</string>
+    <string name="appearance_theme_light_summary">始终使用浅色外观</string>
     <string name="appearance_language">语言</string>
     <string name="appearance_language_system">跟随系统</string>
     <string name="appearance_language_system_summary">与 Android 系统或单应用语言保持一致</string>
@@ -211,14 +216,41 @@
 
     <!-- 关于 -->
     <string name="about_title">关于</string>
-    <string name="about_tagline">基于 Android 16 开发的小窗软件，为原生安卓及类原生应用提供小窗功能适配</string>
+    <string name="about_website">官网</string>
     <string name="about_developer">开发者</string>
     <string name="about_repository">开源仓库</string>
+    <string name="about_group_version">版本</string>
+    <string name="about_app_version">应用版本</string>
     <string name="about_running_kernel">运行中的内核</string>
     <string name="about_kernel_disconnected">未连接</string>
     <string name="about_kernel_unknown">版本未知</string>
     <string name="about_kernel_matched">MiniWindow Core · %1$d</string>
     <string name="about_kernel_pending_reboot">构建 %1$d → %2$d · 待重启</string>
+    <string name="about_auto_check_update">自动检查更新</string>
+    <string name="about_auto_check_update_subtitle">每次打开设置时从官网下载页检测最新版本</string>
+    <string name="about_auto_download_update">自动后台下载更新</string>
+    <string name="about_auto_download_update_subtitle">检测到新版本后自动下载安装包到本地</string>
+    <string name="about_check_update">检查更新</string>
+    <string name="about_checking_update">正在检查…</string>
+    <string name="about_update_up_to_date">已是最新版本（%1$s）</string>
+    <string name="about_update_available">发现新版本：%1$s</string>
+    <string name="about_download_update">下载更新</string>
+    <string name="about_downloading_update">正在下载 %1$s（%2$s）</string>
+    <string name="about_cancel_download">取消下载</string>
+    <string name="about_update_ready">新版本 %1$s 已下载完成</string>
+    <string name="about_install_update">安装更新</string>
+    <string name="about_retry_download">重试下载</string>
+    <string name="about_update_error_check">检查更新失败，请稍后重试</string>
+    <string name="about_update_error_no_apk">未找到可用的安装包下载链接</string>
+    <string name="about_update_error_download">更新包下载失败，请重试</string>
+    <string name="about_update_error_invalid_apk">安装包校验失败，请重新下载</string>
+    <string name="about_update_install_permission">请先允许安装未知应用，返回后再点安装更新</string>
+    <string name="about_update_file_missing">本地安装包缺失或已损坏，请重新下载</string>
+    <string name="about_update_install_failed">无法拉起系统安装器</string>
+    <string name="about_update_prompt_title">新版本已就绪</string>
+    <string name="about_update_prompt_body">MiniWindow %1$s 已自动下载完成，是否立即安装？</string>
+    <string name="about_update_prompt_later">稍后安装</string>
+    <string name="about_update_prompt_install">立即安装</string>
     <string name="about_group_licenses">开源与许可</string>
     <string name="about_license_notice">开源声明与许可说明</string>
     <string name="about_license_notice_summary">项目许可、组件归属与版权信息</string>

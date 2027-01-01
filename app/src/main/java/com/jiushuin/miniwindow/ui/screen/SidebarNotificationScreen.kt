@@ -1,8 +1,12 @@
 package com.jiushuin.miniwindow.ui.screen
 
-import android.app.Activity
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -29,6 +33,7 @@ import blur.compose.SettingsDivider
 import blur.compose.SettingsGroup
 import blur.compose.SettingsSubPageScaffold
 import com.jiushuin.miniwindow.R
+import com.jiushuin.miniwindow.feature.notification.NotificationBridgeService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarAccessibilityService
 import com.jiushuin.miniwindow.feature.sidebar.SidebarForegroundService
 import com.jiushuin.miniwindow.platform.PermissionUtils
@@ -46,6 +51,41 @@ fun SidebarNotificationScreen(
     val overlay = LocalOverlayController.current
     val edgeLeft = stringResource(R.string.sidebar_edge_left)
     val edgeRight = stringResource(R.string.sidebar_edge_right)
+
+    fun enableBridge() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = NotificationBridgeService.CHANNEL_ID
+        val blocked = manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
+        val allowed = manager.areNotificationsEnabled()
+        if (allowed && !blocked && PermissionUtils.checkNotificationListenerPermission(context)) {
+            state.updateNotificationBridgeEnabled(true)
+            onFeedback(context.getString(R.string.notify_enabled_toast))
+            return
+        }
+        val settings = when {
+            !allowed -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            blocked -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+            else -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        }.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        overlay.open(
+            ExpressiveModalRequest(anchorId = null, title = context.getString(R.string.notify_post_title)) { dismiss ->
+                ModalConfirmContent(
+                    message = stringResource(R.string.notify_post_message),
+                    confirmText = stringResource(R.string.common_grant),
+                    onCancel = dismiss,
+                    onConfirm = {
+                        dismiss()
+                        runCatching { context.startActivity(settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                )
+            }
+        )
+    }
+
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        enableBridge()
+    }
 
     SettingsSubPageScaffold(
         title = stringResource(R.string.sidebar_notify_title),
@@ -168,9 +208,6 @@ fun SidebarNotificationScreen(
                                 state.updateNotificationBridgeEnabled(false)
                                 return@CompactSwitchRow
                             }
-                            (context as? Activity)?.let {
-                                PermissionUtils.checkPostNotificationPermission(it)
-                            }
                             if (!PermissionUtils.checkNotificationListenerPermission(context)) {
                                 overlay.open(
                                     ExpressiveModalRequest(
@@ -195,8 +232,9 @@ fun SidebarNotificationScreen(
                                 )
                                 return@CompactSwitchRow
                             }
-                            state.updateNotificationBridgeEnabled(true)
-                            onFeedback(context.getString(R.string.notify_enabled_toast))
+                            if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else enableBridge()
                         }
                     )
                     SettingsDivider(insetStart = BlurLayout.rowInset)

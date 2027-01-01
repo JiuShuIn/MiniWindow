@@ -1,6 +1,7 @@
 package com.jiushuin.miniwindow.ipc;
 
-// An odd revision indicates at least one attached scene. Carries no app or task identifiers.
+// Odd revisions request primary input for window focus or an open dock picker.
+// No app or task identifiers cross the process boundary.
 oneway interface IWindowPresence {
     void changed(long revision);
 }

@@ -12,7 +12,6 @@
   </p>
 
   <p><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>
-
   <p>
     <strong><a href="https://miniwindow.jiushuin.com">访问官网与文档中心</a></strong> ·
     <strong><a href="https://github.com/JiuShuIn/MiniWindow/releases/latest">前往 GitHub Releases 下载 APK</a></strong>（<a href="https://github.com/JiuShuIn/MiniWindow/releases">全部版本</a>）
@@ -90,7 +89,7 @@ MiniWindow 通过独立虚拟显示器（`VirtualDisplay`）与系统框架集�
     </td>
     <td align="center" width="33%">
       <img src="docx/media/README/README009.png" width="100%" alt="外观"><br>
-      <sub><b>外观</b> · 小窗 DPI、压暗、实时模糊与语言</sub>
+      <sub><b>外观</b> · 小窗 DPI、压暗、实时模糊、深色模式与语言</sub>
     </td>
     <td align="center" width="33%">
       <img src="docx/media/README/README004.png" width="100%" alt="服务与权限"><br>
@@ -129,15 +128,16 @@ MiniWindow 通过独立虚拟显示器（`VirtualDisplay`）与系统框架集�
 
 ## 核心功能
 
-- **多种开窗入口**　支持桌面上滑悬停（Launcher3 / Pixel Launcher）、全局侧边栏、系统快捷设置磁贴、通知小窗与外部开放接口。侧边栏提供实时搜索、右侧字母索引、快捷应用排序及应用分身支持。
-- **窗口操控与独立横竖屏**　按住顶部三点拖动移动，拖动左下/右下圆角提手无级缩放，上拖顶端恢复全屏，下拖底端退入后台；轻点三点展开菜单，可单独切换小窗横竖方向，竖屏/横屏/迷你窗比例可分别设置，转屏过渡连续平滑。
+- **多种开窗入口**　支持桌面上滑悬停（Launcher3 / Pixel Launcher）、全局侧边栏、系统快捷设置磁贴、通知小窗与外部开放接口。侧边栏提供实时搜索、右侧字母索引、快捷应用排序及应用分身支持；转发后的通知会保留原通知的操作按钮（如快捷回复），并与「小窗打开」并存。
+- **窗口操控与独立横竖屏**　按住顶部三点拖动移动，拖动左下/右下圆角提手无级缩放，上拖顶端恢复全屏，下拖底端退入后台；轻点三点展开菜单，可单独切换小窗横竖方向，默认对单方向应用隐藏旋转按钮（可在「窗口与布局」开启「始终显示旋转按钮」）；竖屏/横屏/迷你窗比例可分别设置，转屏过渡连续平滑。
 - **多窗并行与贴边收纳**　多个应用可同时悬浮运行，焦点与输入随当前窗口切换；支持设置窗口数量上限（超出时将最久未使用的窗口退回后台）。多个迷你窗自动错开排布，推向屏幕边缘后共用一个收纳提手，支持单独取回或全部展开。
 - **分状态帧率与性能控制**　提供「流畅优先」「均衡省电」「长效续航」一键策略，也可在 `10–144 fps` 范围内为焦点小窗、非焦点小窗和迷你窗分别设置帧率上限（切回「自动」跟随系统）。主屏上的应用不受限制，展开全屏或关闭小窗后自动解除。
-- **显示与输入法适配**　支持自定义小窗 DPI、背景压暗、方向锁定、中英双语界面与实时语言切换，以及 Compose 与原生 View 的实时渐进模糊。软键盘弹出时，将键盘遮挡区域换算到小窗坐标系供应用避让。
+- **显示与输入法适配**　支持自定义小窗 DPI、背景压暗、深色模式（跟随系统 / 深色 / 浅色）、中英双语界面与实时语言切换，以及 Compose 与原生 View 的实时渐进模糊。软键盘弹出时，将键盘遮挡区域换算到小窗坐标系供应用避让。
 
 ## 下载与安装
 
 - **正式下载**：前往 **[GitHub Releases 最新版本](https://github.com/JiuShuIn/MiniWindow/releases/latest)** 下载 APK 与对应源码包（查看[全部历史版本](https://github.com/JiuShuIn/MiniWindow/releases)）。
+- **应用内更新**：可在「关于」检查更新、可选后台自动下载，并在完成 HTTPS 域名白名单及安装包名/版本/签名校验后唤起系统安装器（来源为官网下载页与 GitHub Releases）。
 - **自行构建**：环境与 Gradle 命令见[构建与开发](docx/development.md)。
 
 ### 快速上手
@@ -172,6 +172,8 @@ MiniWindow 通过独立虚拟显示器（`VirtualDisplay`）与系统框架集�
 | 无障碍服务 **或** 前台通知服务（`FOREGROUND_SERVICE_SPECIAL_USE`） | 必要（二选一） | 维持侧边栏、快捷入口与外部唤起广播接收器运行（开机后由 `RECEIVE_BOOT_COMPLETED` 按配置恢复） |
 | `BIND_NOTIFICATION_LISTENER_SERVICE`（通知使用权） | 可选 | 仅在开启「通知小窗打开」后为所选应用通知添加小窗入口 |
 | `POST_NOTIFICATIONS`（通知权限） | 可选 | 前台通知保活或通知小窗转发时发送通知 |
+| `INTERNET`（网络访问） | 可选 | 仅用于「关于」中检查与下载应用更新（官网下载页与 GitHub Releases） |
+| `REQUEST_INSTALL_PACKAGES`（安装未知应用） | 可选 | 在完成包名、版本与签名校验后，拉起系统安装器安装已下载的更新 APK |
 
 ### 已知限制
 
@@ -188,7 +190,7 @@ MiniWindow 通过 Xposed 接入 Android 系统框架（`system_server`）、Syst
 
 | 模块 | 职责 |
 | --- | --- |
-| [app](app/) | Jetpack Compose 界面、快捷入口、Room 偏好数据、AIDL 通信、系统 Hook 与窗口运行时 |
+| [app](app/) | Jetpack Compose 界面、快捷入口、应用内更新、Room 偏好数据、AIDL 通信、系统 Hook 与窗口运行时 |
 | [window-core](window-core/) | 纯 Kotlin 实现的窗口排序、手势判定、贴边布局、输入法几何计算、弹簧动画模型与帧率聚合策略 |
 | [blur-compose](blur-compose/) | Compose 主题、通用交互组件，以及 Compose 和原生 View 的渐进模糊渲染 |
 | [platform-contracts](platform-contracts/) | 仅用于编译期的 Android 系统回调声明，运行时由系统提供实现 |
