@@ -37,7 +37,8 @@ internal class WindowControls(
 
     private val context = cardContainer.context
     private var density = context.resources.displayMetrics.density
-    private val topPillMaxWidthPx get() = (112f * density).roundToInt()
+    private val topPillMaxWidthPx get() = (128f * density).roundToInt()
+    private val popupMenuTopMarginPx get() = (28f * density).roundToInt()
     val topPill = ImmersiveTopPillView(context)
     val leftCornerHandle = CornerArcHandleView(context, isLeft = true).apply { setCornerRadiusPx(radius) }
     val rightCornerHandle = CornerArcHandleView(context, isLeft = false).apply { setCornerRadiusPx(radius) }
@@ -60,7 +61,7 @@ internal class WindowControls(
     }
 
     private fun computeTopPillWidth(winW: Int): Int =
-        min(topPillMaxWidthPx, (winW * 0.42f).roundToInt()).coerceAtLeast((56f * density).roundToInt())
+        min(topPillMaxWidthPx, (winW * 0.46f).roundToInt()).coerceAtLeast((68f * density).roundToInt())
 
     fun updateTopPillWidth(winW: Int) {
         val targetW = computeTopPillWidth(winW)
@@ -80,7 +81,9 @@ internal class WindowControls(
             handle.layoutParams = handle.layoutParams.apply { width = size; height = size }
         }
         if (::popupMenu.isInitialized) {
-            popupMenu.layoutParams = (popupMenu.layoutParams as FrameLayout.LayoutParams).apply { topMargin = pillHeight }
+            popupMenu.layoutParams = (popupMenu.layoutParams as FrameLayout.LayoutParams).apply {
+                topMargin = popupMenuTopMarginPx
+            }
         }
     }
 
@@ -186,7 +189,7 @@ internal class WindowControls(
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = topPillHeightPx })
+            ).apply { topMargin = popupMenuTopMarginPx })
     }
 
     fun togglePopupMenu(showRotate: () -> Boolean = { true }) {
@@ -331,7 +334,7 @@ internal class WindowControls(
         if (lp != null && lp.gravity != desiredGravity) {
             lp.gravity = desiredGravity
             if (atTop) {
-                lp.topMargin = topPillHeightPx + (4f * density).roundToInt()
+                lp.topMargin = popupMenuTopMarginPx + (4f * density).roundToInt()
                 lp.bottomMargin = 0
             } else {
                 lp.topMargin = 0

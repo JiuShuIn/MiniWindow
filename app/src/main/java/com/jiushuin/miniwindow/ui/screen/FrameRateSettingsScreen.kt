@@ -181,7 +181,6 @@ fun FrameRateSettingsScreen(
                 SegmentedSettingsGroup(stringResource(R.string.fps_group_tiers)) {
                     FrameRateTierItem(
                         title = stringResource(R.string.fps_tier_focused),
-                        subtitle = stringResource(R.string.fps_tier_focused_subtitle),
                         icon = Icons.Rounded.CenterFocusStrong,
                         position = SegmentPosition.TOP,
                         value = state.focusedFps,
@@ -196,7 +195,6 @@ fun FrameRateSettingsScreen(
                     )
                     FrameRateTierItem(
                         title = stringResource(R.string.fps_tier_unfocused),
-                        subtitle = stringResource(R.string.fps_tier_unfocused_subtitle),
                         icon = Icons.Rounded.Layers,
                         position = SegmentPosition.MIDDLE,
                         value = state.unfocusedFps,
@@ -211,7 +209,6 @@ fun FrameRateSettingsScreen(
                     )
                     FrameRateTierItem(
                         title = stringResource(R.string.fps_tier_mini),
-                        subtitle = stringResource(R.string.fps_tier_mini_subtitle),
                         icon = Icons.Rounded.PictureInPicture,
                         position = SegmentPosition.BOTTOM,
                         value = state.miniFps,
@@ -263,7 +260,6 @@ fun FrameRateSettingsScreen(
 @Composable
 private fun FrameRateTierItem(
     title: String,
-    subtitle: String,
     icon: ImageVector,
     position: SegmentPosition,
     value: Int,
@@ -290,7 +286,6 @@ private fun FrameRateTierItem(
 
     BlurExpandableTierCard(
         title = title,
-        subtitle = subtitle,
         valueText = if (value > 0) {
             stringResource(R.string.fps_value_format, value)
         } else {

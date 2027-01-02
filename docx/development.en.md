@@ -46,8 +46,8 @@ Isolated tests use a separate package name so the main app and its data remain u
 | [app/data](../app/src/main/java/com/jiushuin/miniwindow/data/) | Preference keys and local Room database |
 | [app/ipc](../app/src/main/java/com/jiushuin/miniwindow/ipc/) | App ↔ `system_server` AIDL handshake, client queue, and external launch dispatch |
 | [app/feature](../app/src/main/java/com/jiushuin/miniwindow/feature/) | Global sidebar (`sidebar`) and notification bridge (`notification`) |
-| [app/update](../app/src/main/java/com/jiushuin/miniwindow/update/) | In-app updates (`AppUpdateManager.kt`, `UpdateParser.kt`): dual-source checks, HTTPS host allowlist, and APK signature verification |
-| [app/ui](../app/src/main/java/com/jiushuin/miniwindow/ui/) | Compose main UI, state management, and settings screens (`screen`) |
+| [app/update](../app/src/main/java/com/jiushuin/miniwindow/update/) | In-app updates and remote notices (`AppUpdateManager.kt`, `UpdateParser.kt`, `RemoteNotice.kt`): dual-source checks, HTTPS host allowlist, APK signature verification, and optional notice fetching |
+| [app/ui](../app/src/main/java/com/jiushuin/miniwindow/ui/) | Compose main UI, Google Sans typography (`AppTypography.kt`), state management, and settings screens (`screen`) |
 | [app/platform](../app/src/main/java/com/jiushuin/miniwindow/platform/) | `PlatformUtils.kt`: Android permission, profile, physical edge, in-app locale, and dark mode (`AppThemeMode`) helpers |
 | [app/host](../app/src/main/java/com/jiushuin/miniwindow/host/) | Injected system hooks (`hook`), window runtime (`runtime`), and overlay views (`window`) |
 
@@ -57,10 +57,10 @@ Isolated tests use a separate package name so the main app and its data remain u
 | --- | --- |
 | Sidebar, notifications, external broadcasts | `WindowOpenRequest` (`WindowCommands.kt`) parses targets and parameters; `WindowClient` validates and dispatches. `WindowCommandService` (`WindowCommands.kt`) retains legacy entry points and launcher fallback paths |
 | Host creation & reuse | `WindowHostBinder` handles v1 calls, `WindowLaunchController` locates existing windows, `SystemTaskQuery` and `SystemTaskController` handle task lookup and orientation checks, and `WindowRuntime` manages task ownership, focus, and teardown |
-| Launcher swipe-up | `LauncherSwipeHook` and `LauncherSwipePrompt` prewarm after crossing the threshold; `LauncherSwipeAnimation` (uses async `ISwipePreviewCallback` on Kernel ≥ 89, falling back to sync `revealSwipeWindow` on older kernels) and `SwipeWindowTransition` coordinate preview handoff, task arrival, and real frame commit. Canceling cleans up both the prewarmed window and delayed callbacks |
+| Launcher swipe-up | `LauncherSwipeHook` and `LauncherSwipePrompt` (with parked overlay reuse) prioritize prewarming after crossing the threshold; `LauncherSwipeAnimation` (uses async `ISwipePreviewCallback` on Kernel ≥ 89, falling back to sync `revealSwipeWindow` on older kernels) and `SwipeWindowTransition` coordinate preview handoff, task arrival, and real frame commit. Canceling cleans up both the prewarmed window and delayed callbacks |
 | Fullscreen expansion & rotation | `FullscreenTransition` (`WindowTransitions.kt`) scales the window over the existing background and migrates the task only after covering the main display; `WindowRotationTransition` drives continuous dual-layer rotation. It prefers keeping the GPU surface, falling back to asynchronous copy via `WindowFrameCapture` when needed, with `WindowPreview.kt` (`SnapshotBridgeView`) handling snapshot transitions |
 | Sizing & corner radius | `WindowGeometry` computes initial dimensions and short-edge corner ratios; `WindowLayout` and `WindowScene` synchronize content clipping, border, and bottom-corner handles; `FullscreenGeometry` handles aspect-locked fullscreen coverage and status bar bounds |
-| Refresh & hiding | `VirtualDisplaySession` owns the virtual display and producer; `DisplayChangeObserver` shares display listeners; `WindowSurfaceTexture` unifies its monotonic clock on `System.nanoTime()` to match `Choreographer` frame timestamps, pauses frame callbacks only when edge-hidden or screen-off, and supports VSync sync for mini windows |
+| Refresh & hiding | `VirtualDisplaySession` owns the virtual display and producer (`connectAsync` creates and delays teardown on an on-demand worker); `DisplayChangeObserver` shares display listeners; `WindowSurfaceTexture` unifies its monotonic clock on `System.nanoTime()` to match `Choreographer` frame timestamps, pauses frame callbacks only when edge-hidden or screen-off, and supports VSync sync for mini windows |
 | Frame rate control | `FrameRatePolicy` (`FrameRateAggregator`, `FrameRateOverrides`, `TextureFramePacer`, `producerFps`) aggregates the highest required FPS per UID across concurrent windows and computes deltas. `FrameRateController` coalesces `onTaskStackChanged` callbacks and calls `releaseForForeground` on `onTaskOutsideWindows` to lift caps promptly for foreground apps, falling back to `WindowSurfaceTexture` throttling when unavailable |
 | Default options | `WindowOptions` defines defaults and bounds (including `alwaysShowRotate`, default `false`; rotation lock removed); `AppPreferences` reads stored preferences. A window limit of `0` means unlimited; the UI exposes `1–12` while the underlying range accepts `0–32` |
 
@@ -73,6 +73,7 @@ MiniWindow is distributed under the [GNU GPL v3.0 or later](../LICENSE). Applica
 | Component | Usage | License |
 | --- | --- | --- |
 | [Haze 1.3.1](../blur-compose/src/main/assets/licenses/blur-compose/NOTICE.txt) | Rendering code and noise texture in `blur-compose` | [Apache-2.0](../blur-compose/src/main/assets/licenses/blur-compose/LICENSE.txt) |
+| Google Sans | Default bundled variable font (`app/src/main/res/font/google_sans.ttf`) | [SIL OFL 1.1](../licenses/google-sans-ofl.txt) |
 | [AndroidX, Compose, Kotlin, Coroutines, Serialization, Annotations, and ListenableFuture](../licenses/android-dependencies.txt) | Release runtime dependencies (exact versions listed in the manifest) | Apache-2.0 |
 | Xposed API 82 | Compile-only dependency provided by the host at runtime | Apache-2.0 |
 

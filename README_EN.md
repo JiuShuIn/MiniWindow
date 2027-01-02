@@ -172,7 +172,7 @@ See the [full setup walkthrough](docx/usage.en.md#setup) for detailed steps.
 | Accessibility Service **or** Foreground Service (`FOREGROUND_SERVICE_SPECIAL_USE`) | Required (pick one) | Keeps the sidebar, quick launch entries, and external broadcast receiver active (`RECEIVE_BOOT_COMPLETED` restores state after boot) |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` | Optional | Adds a floating-window launch action to notifications for selected apps |
 | `POST_NOTIFICATIONS` | Optional | Used by the foreground keep-alive service and notification bridge |
-| `INTERNET` | Optional | Checks for and downloads app updates under **About** (official website download page and GitHub Releases) |
+| `INTERNET` | Optional | Checks for and downloads app updates under **About** (official website download page and GitHub Releases), and checks optional announcements from `miniwindow.jiushuin.com` |
 | `REQUEST_INSTALL_PACKAGES` | Optional | Launches the system installer after verifying the downloaded APK's package name, version, and signature |
 
 ### Known Limitations
@@ -211,4 +211,5 @@ Each floating window runs its target task inside a dedicated `VirtualDisplay` re
 [MiniWindow](https://github.com/JiuShuIn/MiniWindow) is developed and maintained by [JiuShuIn](https://github.com/JiuShuIn) and licensed under the [GNU GPL v3.0 or later](LICENSE).
 
 - Progressive blur rendering code and noise texture are adapted from [Haze 1.3.1](blur-compose/src/main/assets/licenses/blur-compose/NOTICE.txt) under the Apache-2.0 license.
+- Default UI typography uses Google Sans under the [SIL Open Font License 1.1](licenses/google-sans-ofl.txt).
 - Additional third-party components and resolved runtime dependency versions are listed in [NOTICE](NOTICE) and [licenses/android-dependencies.txt](licenses/android-dependencies.txt).

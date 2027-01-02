@@ -17,6 +17,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -260,6 +262,27 @@ val BlurTypography = Typography(
 
 fun TextStyle.tnum(): TextStyle = copy(fontFeatureSettings = "tnum")
 
+fun blurTypography(fontFamily: FontFamily? = null): Typography {
+    if (fontFamily == null) return BlurTypography
+    return Typography(
+        displayLarge = BlurTypography.displayLarge.copy(fontFamily = fontFamily),
+        displayMedium = BlurTypography.displayMedium.copy(fontFamily = fontFamily),
+        displaySmall = BlurTypography.displaySmall.copy(fontFamily = fontFamily),
+        headlineLarge = BlurTypography.headlineLarge.copy(fontFamily = fontFamily),
+        headlineMedium = BlurTypography.headlineMedium.copy(fontFamily = fontFamily),
+        headlineSmall = BlurTypography.headlineSmall.copy(fontFamily = fontFamily),
+        titleLarge = BlurTypography.titleLarge.copy(fontFamily = fontFamily),
+        titleMedium = BlurTypography.titleMedium.copy(fontFamily = fontFamily),
+        titleSmall = BlurTypography.titleSmall.copy(fontFamily = fontFamily),
+        bodyLarge = BlurTypography.bodyLarge.copy(fontFamily = fontFamily),
+        bodyMedium = BlurTypography.bodyMedium.copy(fontFamily = fontFamily),
+        bodySmall = BlurTypography.bodySmall.copy(fontFamily = fontFamily),
+        labelLarge = BlurTypography.labelLarge.copy(fontFamily = fontFamily),
+        labelMedium = BlurTypography.labelMedium.copy(fontFamily = fontFamily),
+        labelSmall = BlurTypography.labelSmall.copy(fontFamily = fontFamily),
+    )
+}
+
 val LocalSemanticColors = staticCompositionLocalOf { LightSemanticColors }
 val LocalSurfaceTiers = staticCompositionLocalOf {
     SurfaceTiers(
@@ -311,6 +334,7 @@ private fun resolveSurfaceTiers(scheme: ColorScheme, darkTheme: Boolean): Surfac
 fun BlurTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     scheme: ColorScheme? = null,
+    fontFamily: FontFamily? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -323,6 +347,7 @@ fun BlurTheme(
     }
     val semantic = if (darkTheme) DarkSemanticColors else LightSemanticColors
     val surfaces = resolveSurfaceTiers(colorScheme, darkTheme)
+    val typography = remember(fontFamily) { blurTypography(fontFamily) }
 
     CompositionLocalProvider(
         LocalSemanticColors provides semantic,
@@ -331,7 +356,7 @@ fun BlurTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = BlurShapes,
-            typography = BlurTypography,
+            typography = typography,
             content = content
         )
     }
@@ -343,9 +368,10 @@ fun BlurRoot(
     darkTheme: Boolean = isSystemInDarkTheme(),
     scheme: ColorScheme? = null,
     liveBlur: Boolean = true,
+    fontFamily: FontFamily? = null,
     content: @Composable () -> Unit
 ) {
-    BlurTheme(darkTheme = darkTheme, scheme = scheme) {
+    BlurTheme(darkTheme = darkTheme, scheme = scheme, fontFamily = fontFamily) {
         val overlay = rememberExpressiveOverlayController()
         val systemMode = rememberBlurFallbackMode()
         val mode = if (!liveBlur && systemMode == BlurFallbackMode.LIQUID_GLASS) {

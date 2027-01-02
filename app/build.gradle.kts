@@ -106,9 +106,9 @@ val hasReleaseSigning = releaseStorePath != null &&
 
 // miniWindowBuild increments for every app APK. miniWindowKernelBuild only increments
 // when system-injected code (host, window-core, or IPC) changes.
-val miniWindowVersion = "1.2.0"
-val miniWindowBuild = 95
-val miniWindowKernelBuild = 90
+val miniWindowVersion = "1.2.1"
+val miniWindowBuild = 107
+val miniWindowKernelBuild = 95
 
 extensions.configure<BasePluginExtension> {
     archivesName.set("MiniWindow")
@@ -142,7 +142,9 @@ extensions.configure<ApplicationExtension> {
 
     buildTypes {
         debug {
-            if (providers.gradleProperty("isolatedTest").orNull == "true") applicationIdSuffix = ".verification"
+            if (providers.gradleProperty("isolatedTest").orNull == "true") {
+                applicationIdSuffix = ".verification"
+            }
         }
         release {
             isShrinkResources = true

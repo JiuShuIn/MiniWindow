@@ -46,8 +46,8 @@ adb -s $serial shell am instrument -w com.jiushuin.miniwindow.verification.test/
 | [app/data](../app/src/main/java/com/jiushuin/miniwindow/data/) | 偏好键定义与 Room 本地数据库 |
 | [app/ipc](../app/src/main/java/com/jiushuin/miniwindow/ipc/) | 应用 ↔ `system_server` AIDL 握手、客户端队列与外部唤起分发 |
 | [app/feature](../app/src/main/java/com/jiushuin/miniwindow/feature/) | 全局侧边栏（`sidebar`）与通知接管（`notification`） |
-| [app/update](../app/src/main/java/com/jiushuin/miniwindow/update/) | 应用内更新（`AppUpdateManager.kt`、`UpdateParser.kt`）：双源检查、HTTPS 域名白名单与 APK 签名校验 |
-| [app/ui](../app/src/main/java/com/jiushuin/miniwindow/ui/) | Compose 主界面、状态管理与各设置页面（`screen`） |
+| [app/update](../app/src/main/java/com/jiushuin/miniwindow/update/) | 应用内更新与官网公告（`AppUpdateManager.kt`、`UpdateParser.kt`、`RemoteNotice.kt`）：双源检查、HTTPS 域名白名单、APK 签名校验与可选公告拉取 |
+| [app/ui](../app/src/main/java/com/jiushuin/miniwindow/ui/) | Compose 主界面、Google Sans 字体配置（`AppTypography.kt`）、状态管理与各设置页面（`screen`） |
 | [app/platform](../app/src/main/java/com/jiushuin/miniwindow/platform/) | `PlatformUtils.kt`：Android 权限、Profile、物理边缘、应用语言与深色模式（`AppThemeMode`）辅助函数 |
 | [app/host](../app/src/main/java/com/jiushuin/miniwindow/host/) | 注入系统进程的 Hook 入口（`hook`）、窗口运行时（`runtime`）与浮窗控件（`window`） |
 
@@ -57,10 +57,10 @@ adb -s $serial shell am instrument -w com.jiushuin.miniwindow.verification.test/
 | --- | --- |
 | 侧边栏、通知、外部广播 | `WindowOpenRequest`（`WindowCommands.kt`）解析目标和参数，`WindowClient` 对目标做校验并派发。`WindowCommandService`（`WindowCommands.kt`）保留旧入口和桌面降级路径 |
 | 主机端创建与复用 | `WindowHostBinder` 接收 v1 调用，`WindowLaunchController` 查找已有窗口，`SystemTaskQuery` 与 `SystemTaskController` 负责任务查询与方向判定，`WindowRuntime` 管理任务归属、焦点和释放 |
-| 桌面上滑 | `LauncherSwipeHook` 与 `LauncherSwipePrompt` 在达到阈值后预热，`LauncherSwipeAnimation`（Kernel ≥ 89 使用异步 `ISwipePreviewCallback`，旧内核回退同步 `revealSwipeWindow`）与 `SwipeWindowTransition` 按预览提交、任务到达和真实帧提交交接。取消手势要同时清理预热窗口和延迟回调 |
+| 桌面上滑 | `LauncherSwipeHook` 与 `LauncherSwipePrompt`（支持提示层暂存复用）在达到阈值后优先预热，`LauncherSwipeAnimation`（Kernel ≥ 89 使用异步 `ISwipePreviewCallback`，旧内核回退同步 `revealSwipeWindow`）与 `SwipeWindowTransition` 按预览提交、任务到达和真实帧提交交接。取消手势要同时清理预热窗口和延迟回调 |
 | 全屏展开与转屏 | `FullscreenTransition`（`WindowTransitions.kt`）在原背景上放大窗口，覆盖主屏后才迁移任务；`WindowRotationTransition` 处理双图层连续横竖屏过渡。优先保留 GPU 画面，必要时由 `WindowFrameCapture` 异步复制，`WindowPreview.kt`（`SnapshotBridgeView`）承载快照过渡 |
 | 尺寸和圆角 | `WindowGeometry` 统一计算初始尺寸与短边圆角比例。`WindowLayout` 与 `WindowScene` 同步内容裁剪、边框及底角提手。`FullscreenGeometry` 处理全屏时的等比覆盖与状态栏范围 |
-| 刷新与隐藏 | `VirtualDisplaySession` 管理显示器和生产端。`DisplayChangeObserver` 共享屏幕监听。`WindowSurfaceTexture` 统一使用 `System.nanoTime()` 单调时钟对齐 `Choreographer` 帧时间戳，仅在收边隐藏或熄屏时暂停画面回调，迷你窗支持 VSync 同步 |
+| 刷新与隐藏 | `VirtualDisplaySession` 管理显示器和生产端（`connectAsync` 在按需后台线程创建并延迟释放）。`DisplayChangeObserver` 共享屏幕监听。`WindowSurfaceTexture` 统一使用 `System.nanoTime()` 单调时钟对齐 `Choreographer` 帧时间戳，仅在收边隐藏或熄屏时暂停画面回调，迷你窗支持 VSync 同步 |
 | 帧率控制 | `FrameRatePolicy`（`FrameRateAggregator`、`FrameRateOverrides`、`TextureFramePacer`、`producerFps`）聚合多窗同 UID 的最高帧率需求并计算增量。`FrameRateController` 合并 `onTaskStackChanged` 回调，在 `onTaskOutsideWindows` 时通过 `releaseForForeground` 快速释放主屏应用覆写，不可用时由 `WindowSurfaceTexture` 节流 |
 | 调整默认值 | `WindowOptions` 定义默认值和范围（包含 `alwaysShowRotate`，默认 `false`；原方向锁定已移除），`AppPreferences` 读取偏好。窗口数量 `0` 表示不限，设置页可选 1–12，底层接受 0–32 |
 
@@ -73,6 +73,7 @@ MiniWindow 按 [GNU GPL 第 3 版或更高版本](../LICENSE) 分发。适用的
 | 组件 | 用途 | 许可证 |
 | --- | --- | --- |
 | [Haze 1.3.1](../blur-compose/src/main/assets/licenses/blur-compose/NOTICE.txt) | `blur-compose` 中的渲染代码和噪声纹理 | [Apache-2.0](../blur-compose/src/main/assets/licenses/blur-compose/LICENSE.txt) |
+| Google Sans | 应用默认可变字体（`app/src/main/res/font/google_sans.ttf`） | [SIL OFL 1.1](../licenses/google-sans-ofl.txt) |
 | [AndroidX、Compose、Kotlin、协程、序列化、注解及 ListenableFuture](../licenses/android-dependencies.txt) | 正式版运行依赖，具体版本见清单 | Apache-2.0 |
 | Xposed API 82 | 仅编译时引用，运行时由宿主提供 | Apache-2.0 |
 

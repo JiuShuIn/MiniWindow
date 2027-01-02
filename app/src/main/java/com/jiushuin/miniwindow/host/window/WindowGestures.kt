@@ -20,7 +20,8 @@ internal open class WindowDrag(private val context: Context) {
     private var pointerId = MotionEvent.INVALID_POINTER_ID
     private var downX = 0f
     private var downY = 0f
-    protected val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    protected var slop = 0f
+        private set
 
     val active get() = pointerId != MotionEvent.INVALID_POINTER_ID
     var dragging = false
@@ -29,6 +30,7 @@ internal open class WindowDrag(private val context: Context) {
         private set
     var dy = 0f
         private set
+    val pointerY get() = downY + dy
     var vx = 0f
         private set
     var vy = 0f
@@ -39,6 +41,11 @@ internal open class WindowDrag(private val context: Context) {
 
     fun begin(event: MotionEvent) {
         cancel()
+        dx = 0f
+        dy = 0f
+        vx = 0f
+        vy = 0f
+        slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         pointerId = event.getPointerId(0)
         tracker = VelocityTracker.obtain()
         record(event)
@@ -59,9 +66,11 @@ internal open class WindowDrag(private val context: Context) {
 
     /** True only on the first movement large enough to switch from tapping to dragging. */
     fun move(event: MotionEvent): Boolean {
+        val index = event.findPointerIndex(pointerId)
+        if (index < 0) return false
         record(event)
-        dx = event.rawX - downX
-        dy = event.rawY - downY
+        dx = event.getRawX(index) - downX
+        dy = event.getRawY(index) - downY
         if (!dragging && hypot(dx, dy) >= slop) {
             dragging = true
             return true
@@ -73,9 +82,11 @@ internal open class WindowDrag(private val context: Context) {
     fun finish(event: MotionEvent): Boolean {
         val moved = dragging
         record(event)
-        tracker?.computeCurrentVelocity(1000, ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat())
-        vx = tracker?.xVelocity ?: 0f
-        vy = tracker?.yVelocity ?: 0f
+        if (moved) {
+            tracker?.computeCurrentVelocity(1000, ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat())
+            vx = tracker?.getXVelocity(pointerId) ?: 0f
+            vy = tracker?.getYVelocity(pointerId) ?: 0f
+        }
         cancel()
         return moved
     }
@@ -127,7 +138,9 @@ internal class TopDrag(
     private fun maxTop(screenHeight: Int) =
         (screenHeight - navigationBar - pillHeight - 36f * density).coerceAtLeast(statusBar.toFloat())
 
-    private fun nearEdge(screenWidth: Int) = centerX <= screenWidth * .12f || centerX >= screenWidth * .88f
+    private fun nearEdge(screenWidth: Int) =
+        centerX <= screenWidth * WindowGeometry.NORMAL_DRAG_EDGE_FRACTION ||
+            centerX >= screenWidth * (1f - WindowGeometry.NORMAL_DRAG_EDGE_FRACTION)
 
     fun update(rawY: Float, screenWidth: Int, screenHeight: Int, previous: DragZone): DragZone {
         val min = statusBar.toFloat()
@@ -256,7 +269,6 @@ internal class MiniDrag(context: Context) : WindowDrag(context) {
     private fun pastEdge(x: Int, screenWidth: Int, miniWidth: Int) = abs(x.toFloat()) >= (screenWidth - miniWidth * .62f) / 2f
     private fun flungOut(x: Int) = (x < 0 && vx < -1400f) || (x > 0 && vx > 1400f)
     fun dockLeft(x: Int) = if (flingToEdge(vx)) vx < 0 else x <= 0
-    fun close(rawY: Float, screenHeight: Int) = rawY <= screenHeight * .10f
 }
 
 /** Independent state per corner. Reuse the result fields for every move in this drag. */
@@ -325,9 +337,12 @@ internal class CornerResize(
 
     fun update(event: MotionEvent, screenWidth: Int, screenHeight: Int, ratio: Float): DragZone {
         limits(screenWidth, screenHeight, ratio)
-        val dx = event.rawX - downX
+        val index = event.findPointerIndex(pointerId)
+        if (index < 0) return DragZone.NONE
+        val dx = event.getRawX(index) - downX
+        val rawY = event.getRawY(index)
         val a = (if (isLeft) -dx else dx) / startWidth
-        val b = (event.rawY - downY) / startHeight
+        val b = (rawY - downY) / startHeight
         val denom = abs(a) + abs(b)
         val scaleDelta = if (denom > 1e-5f) (a * abs(a) + b * abs(b)) / denom else 0f
         val rawWidth = startWidth * (1f + scaleDelta)
@@ -341,7 +356,7 @@ internal class CornerResize(
                 val extra = (capWidth - maxWidth).coerceAtLeast(24f * density)
                 width = maxWidth + extra * (over / (over + 110f * density))
                 height = (width / ratio).coerceAtMost(capHeight)
-                if (over >= trigger || (event.rawY >= screenHeight - 40f * density && over > 6f * density)) {
+                if (over >= trigger || (rawY >= screenHeight - 40f * density && over > 6f * density)) {
                     DragZone.FULLSCREEN
                 } else DragZone.NONE
             }

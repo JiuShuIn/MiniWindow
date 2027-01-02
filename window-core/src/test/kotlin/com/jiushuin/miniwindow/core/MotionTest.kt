@@ -2,6 +2,7 @@ package com.jiushuin.miniwindow.core
 
 import com.jiushuin.miniwindow.core.MiniWindowPlacement.Slot
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,6 +22,94 @@ class MotionTest {
                 assertEquals(752f,animation.y,0f)
             }
         }
+    }
+
+    @Test fun dragInertiaMatchesViscousDecayWithoutOvershoot() {
+        val startX = 10f
+        val startY = -20f
+        val vx = 1500f
+        val vy = -840f
+        val decay = WindowGeometry.DRAG_INERTIA_DECAY.toDouble()
+        val targetX = (startX + vx / WindowGeometry.DRAG_INERTIA_DECAY)
+        val targetY = (startY + vy / WindowGeometry.DRAG_INERTIA_DECAY)
+        val spring = WindowSpring(
+            WindowGeometry.DRAG_INERTIA_STIFFNESS,
+            WindowGeometry.DRAG_INERTIA_DAMPING,
+            restOffset = 0.4,
+            restVelocity = 6.0,
+        ).apply {
+            reset(startX, targetX, vx, startY, targetY, vy)
+        }
+        var prevX = startX
+        var prevY = startY
+        var finishedAt = -1.0
+        for (frame in 1..120) {
+            val t = frame / 120.0
+            val done = spring.sample(t)
+            val expectedX = startX + (vx / decay) * (1.0 - exp(-decay * t))
+            val expectedY = startY + (vy / decay) * (1.0 - exp(-decay * t))
+            if (!done) {
+                assertEquals(expectedX.toFloat(), spring.x, if (spring.x == targetX) 0.41f else 0.01f)
+                assertEquals(expectedY.toFloat(), spring.y, if (spring.y == targetY) 0.41f else 0.01f)
+            }
+            assertTrue("horizontal overshoot or reversal at $t", spring.x >= prevX && spring.x <= targetX)
+            assertTrue("vertical overshoot or reversal at $t", spring.y <= prevY && spring.y >= targetY)
+            prevX = spring.x
+            prevY = spring.y
+            if (done) {
+                finishedAt = t
+                break
+            }
+        }
+        assertTrue("expected settle before 0.55s, got $finishedAt", finishedAt in 0.0..0.55)
+        assertEquals(targetX, spring.x, 0f)
+        assertEquals(targetY, spring.y, 0f)
+    }
+
+    @Test fun clampedDragInertiaCushionsAndSettlesAtExactTarget() {
+        val spring = WindowSpring(
+            WindowGeometry.DRAG_INERTIA_STIFFNESS,
+            WindowGeometry.DRAG_INERTIA_DAMPING,
+            restOffset = 0.4,
+            restVelocity = 6.0,
+        ).apply {
+            reset(0f, 30f, 2000f, 0f, 0f, 0f)
+        }
+        var peakX = 0f
+        var settled = false
+        for (frame in 1..180) {
+            val done = spring.sample(frame / 120.0)
+            if (spring.x > peakX) peakX = spring.x
+            if (done) {
+                assertEquals(30f, spring.x, 0f)
+                assertEquals(0f, spring.y, 0f)
+                assertTrue("must cushion past clamped target before settling", peakX > 31f)
+                settled = true
+                break
+            }
+        }
+        assertTrue("clamped inertia spring should settle cleanly", settled)
+    }
+
+    @Test fun miniWindowTransitionSpringSettlesPromptly() {
+        fun settleTime(stiffness: Float, damping: Float, restOffset: Double, restVelocity: Double): Double {
+            val spring = WindowSpring(stiffness, damping, restOffset, restVelocity).apply {
+                reset(900f, 0f, 0f, 0f, 0f, 0f)
+            }
+            for (frame in 1..240) {
+                val t = frame / 120.0
+                if (spring.sample(t)) {
+                    assertEquals(0f, spring.x, 0f)
+                    assertEquals(0f, spring.y, 0f)
+                    return t
+                }
+            }
+            return -1.0
+        }
+        val tuned = settleTime(310f, 0.85f, 0.85, 18.0)
+        val previous = settleTime(260f, 0.82f, 0.25, 1.0)
+        assertTrue("expected tuned settle <= 0.52s, got $tuned", tuned in 0.0..0.52)
+        assertTrue("expected tuned ($tuned) earlier than previous ($previous)", tuned < previous)
     }
 
     @Test fun retargetingResetsBothAxes() {

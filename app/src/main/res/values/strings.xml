@@ -66,12 +66,16 @@
     <string name="home_group_window">Window</string>
     <string name="home_group_experience">Appearance &amp; guide</string>
     <string name="home_group_system">System</string>
+    <string name="home_star_title">Enjoying MiniWindow?</string>
+    <string name="home_star_subtitle">Star it on GitHub — it means a lot to us</string>
+    <string name="home_star_action">Star on GitHub</string>
+    <string name="home_star_dismiss">Dismiss</string>
+    <string name="home_notice_dismiss">Dismiss announcement</string>
 
     <!-- Window layout screen -->
     <string name="layout_title">Window &amp; layout</string>
     <string name="layout_group_limits">Window limit</string>
     <string name="layout_unlimited">Unlimited windows</string>
-    <string name="layout_unlimited_subtitle">When off, the oldest window moves to background</string>
     <string name="layout_max_windows">Max concurrent windows</string>
     <string name="layout_max_windows_unit" />
     <string name="layout_group_sizes">Window sizes</string>
@@ -80,7 +84,6 @@
     <string name="layout_mini_ratio">Mini window ratio</string>
     <string name="layout_group_behavior">Behavior</string>
     <string name="layout_always_show_rotate">Always show rotate button</string>
-    <string name="layout_always_show_rotate_subtitle">Show menu rotation for fixed-orientation apps too</string>
     <string name="layout_reset_defaults_title">Reset default layout</string>
     <string name="layout_reset_defaults_message">Restore window limit, size ratios, rotate button setting and saved positions to defaults.</string>
     <string name="layout_reset_defaults_done">Layout defaults restored</string>
@@ -89,11 +92,8 @@
     <!-- Frame rate settings screen -->
     <string name="fps_title">Frame rate &amp; performance</string>
     <string name="fps_tier_focused">Focused</string>
-    <string name="fps_tier_focused_subtitle">Foreground interactive window</string>
     <string name="fps_tier_unfocused">Unfocused</string>
-    <string name="fps_tier_unfocused_subtitle">Docked secondary window</string>
     <string name="fps_tier_mini">Mini</string>
-    <string name="fps_tier_mini_subtitle">Collapsed thumbnail window</string>
     <string name="fps_follow_system">System</string>
     <string name="fps_track_auto">Auto</string>
     <string name="fps_value_format">%1$d fps</string>
@@ -113,7 +113,6 @@
     <!-- Sidebar & notification screen -->
     <string name="sidebar_notify_title">Shortcuts &amp; notifications</string>
     <string name="sidebar_group_global">Global sidebar</string>
-    <string name="sidebar_enable_subtitle">Swipe from screen edge for quick apps</string>
     <string name="sidebar_need_overlay_title">Overlay permission needed</string>
     <string name="sidebar_need_overlay_message">Grant overlay permission to display the global sidebar on the screen edge.</string>
     <string name="sidebar_need_accessibility_title">Accessibility keep-alive needed</string>
@@ -127,7 +126,6 @@
     <string name="sidebar_sort_apps">Sort quick apps</string>
     <string name="notify_group_bridge">Notification handoff</string>
     <string name="notify_enable">Open notifications in window</string>
-    <string name="notify_enable_subtitle">Add an open-in-window action to notifications</string>
     <string name="notify_need_listener_title">Notification access needed</string>
     <string name="notify_need_listener_message">Grant notification access to add open-in-window actions for selected apps.</string>
     <string name="notify_enabled_toast">Notification handoff enabled</string>
@@ -139,29 +137,18 @@
     <string name="appearance_title">Appearance</string>
     <string name="appearance_group_window">Window display</string>
     <string name="appearance_custom_dpi">Custom window DPI</string>
-    <string name="appearance_custom_dpi_on">Current %1$d dpi</string>
-    <string name="appearance_custom_dpi_off">Follow system DPI</string>
     <string name="appearance_dpi_label">Display scaling DPI</string>
-    <string name="appearance_dpi_helper">Lower shows more content; higher enlarges elements</string>
     <string name="appearance_dim_label">Background dimming</string>
-    <string name="appearance_dim_helper">Dim content behind a focused window</string>
     <string name="appearance_group_app">App interface</string>
     <string name="appearance_live_blur">Live progressive blur</string>
-    <string name="appearance_live_blur_subtitle">Use smooth gradients on bars when disabled</string>
     <string name="appearance_theme">Dark mode</string>
     <string name="appearance_theme_system">Follow system</string>
-    <string name="appearance_theme_system_summary">Match Android system dark mode</string>
     <string name="appearance_theme_dark">Dark</string>
-    <string name="appearance_theme_dark_summary">Always use dark theme</string>
     <string name="appearance_theme_light">Light</string>
-    <string name="appearance_theme_light_summary">Always use light theme</string>
     <string name="appearance_language">Language</string>
     <string name="appearance_language_system">Follow system</string>
-    <string name="appearance_language_system_summary">Match Android system or per-app language</string>
     <string name="appearance_language_zh">简体中文</string>
-    <string name="appearance_language_zh_summary">Simplified Chinese</string>
     <string name="appearance_language_en">English</string>
-    <string name="appearance_language_en_summary">Default English interface</string>
 
     <!-- Gesture guide screen -->
     <string name="guide_title">Gestures</string>
@@ -189,21 +176,17 @@
     <string name="perm_xposed_scope_body">Enable MiniWindow in LSPosed / Vector, select these scopes, and reboot:\n\n• android (System Framework)\n• com.android.systemui (System UI)\n• MiniWindow (self)\n• Launcher (NexusLauncher / Launcher3)</string>
     <string name="perm_got_it">Got it</string>
     <string name="perm_service_title">System window service</string>
-    <string name="perm_service_summary">Tap to recheck connection</string>
     <string name="perm_service_connected_toast">Service connected</string>
     <string name="perm_service_disconnected_toast">Service disconnected, retrying</string>
     <string name="perm_group_keepalive">Keep-alive mode</string>
     <string name="perm_keepalive_type">Keep-alive service</string>
     <string name="perm_keepalive_accessibility">Accessibility service</string>
-    <string name="perm_keepalive_accessibility_summary">Recommended for better background stability</string>
     <string name="perm_keepalive_foreground">Foreground notification</string>
-    <string name="perm_keepalive_foreground_summary">No accessibility needed; stays alive with a notification</string>
     <string name="perm_switched_accessibility">Switched to accessibility mode</string>
     <string name="perm_enable_accessibility_first">Enable the accessibility service first</string>
     <string name="perm_pending_foreground_switch">Will switch to foreground mode after accessibility is disabled</string>
     <string name="perm_switched_foreground">Switched to foreground mode</string>
     <string name="perm_hide_recents">Hide from recents</string>
-    <string name="perm_hide_recents_subtitle">Exclude MiniWindow card from the overview switcher</string>
     <string name="perm_group_permissions">System permissions</string>
     <string name="perm_overlay">Display over other apps</string>
     <string name="perm_accessibility">Accessibility service</string>
@@ -227,9 +210,7 @@
     <string name="about_kernel_matched">MiniWindow Core · %1$d</string>
     <string name="about_kernel_pending_reboot">Build %1$d → %2$d · Reboot</string>
     <string name="about_auto_check_update">Auto-check for updates</string>
-    <string name="about_auto_check_update_subtitle">Check the website download page when opening settings</string>
     <string name="about_auto_download_update">Auto-download in background</string>
-    <string name="about_auto_download_update_subtitle">Download the latest APK automatically when found</string>
     <string name="about_check_update">Check for updates</string>
     <string name="about_checking_update">Checking…</string>
     <string name="about_update_up_to_date">Up to date (%1$s)</string>
@@ -253,10 +234,9 @@
     <string name="about_update_prompt_install">Install now</string>
     <string name="about_group_licenses">Open source &amp; licenses</string>
     <string name="about_license_notice">Open-source notices</string>
-    <string name="about_license_notice_summary">Project license, attribution and copyright details</string>
-    <string name="about_license_gpl_summary">GPL v3 or later · Modify &amp; redistribute</string>
     <string name="about_license_haze">Haze 1.3.1 · Renderer notice</string>
     <string name="about_license_deps">Android runtime dependencies</string>
+    <string name="about_license_google_sans">Google Sans · SIL Open Font License 1.1</string>
     <string name="about_license_footer">Developed and maintained by JiuShuIn. Provided as-is without warranty. See open-source notices for component attributions; corresponding source ships alongside each APK.</string>
     <string name="about_third_party_licenses">Third-party licenses</string>
     <string name="about_license_loading">Loading…</string>

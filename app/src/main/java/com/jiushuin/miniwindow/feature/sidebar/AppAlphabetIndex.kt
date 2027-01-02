@@ -205,7 +205,11 @@ class AlphabetIndexBarView @JvmOverloads constructor(
 
     private val letterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = runCatching {
+            Typeface.create(context.resources.getFont(R.font.google_sans_family), 500, false)
+        }.getOrElse {
+            Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
         textSize = 10f * density
         color = textIdleColor
     }

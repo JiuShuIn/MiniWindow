@@ -87,6 +87,7 @@ private val licenseFiles = listOf(
     LicenseFileEntry(titleRes = R.string.about_license_haze, file = "blur-compose/NOTICE.txt"),
     LicenseFileEntry(titleRes = R.string.about_license_deps, file = "miniwindow/android-dependencies.txt"),
     LicenseFileEntry(titleRes = null, fixedTitle = "Apache License 2.0", file = "blur-compose/LICENSE.txt"),
+    LicenseFileEntry(titleRes = R.string.about_license_google_sans, file = "miniwindow/google-sans-ofl.txt"),
 )
 
 @Composable
@@ -161,7 +162,6 @@ fun AboutScreen(
                     SettingsDivider(insetStart = BlurLayout.rowInset)
                     CompactSwitchRow(
                         title = stringResource(R.string.about_auto_check_update),
-                        subtitle = stringResource(R.string.about_auto_check_update_subtitle),
                         checked = state.autoCheckUpdate,
                         onCheckedChange = state::updateAutoCheckUpdate
                     )
@@ -170,7 +170,6 @@ fun AboutScreen(
                             SettingsDivider(insetStart = BlurLayout.rowInset)
                             CompactSwitchRow(
                                 title = stringResource(R.string.about_auto_download_update),
-                                subtitle = stringResource(R.string.about_auto_download_update_subtitle),
                                 checked = state.autoDownloadUpdate,
                                 onCheckedChange = state::updateAutoDownloadUpdate
                             )
@@ -199,9 +198,9 @@ fun AboutScreen(
             }
             item("license") {
                 SettingsGroup(stringResource(R.string.about_group_licenses)) {
-                    LicenseRow(licenseFiles.first(), stringResource(R.string.about_license_notice_summary))
+                    LicenseRow(licenseFiles.first())
                     SettingsDivider()
-                    LicenseRow(licenseFiles[1], stringResource(R.string.about_license_gpl_summary))
+                    LicenseRow(licenseFiles[1])
                     Text(
                         stringResource(R.string.about_license_footer),
                         style = MaterialTheme.typography.bodySmall,

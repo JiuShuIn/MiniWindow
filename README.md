@@ -172,7 +172,7 @@ MiniWindow 通过独立虚拟显示器（`VirtualDisplay`）与系统框架集�
 | 无障碍服务 **或** 前台通知服务（`FOREGROUND_SERVICE_SPECIAL_USE`） | 必要（二选一） | 维持侧边栏、快捷入口与外部唤起广播接收器运行（开机后由 `RECEIVE_BOOT_COMPLETED` 按配置恢复） |
 | `BIND_NOTIFICATION_LISTENER_SERVICE`（通知使用权） | 可选 | 仅在开启「通知小窗打开」后为所选应用通知添加小窗入口 |
 | `POST_NOTIFICATIONS`（通知权限） | 可选 | 前台通知保活或通知小窗转发时发送通知 |
-| `INTERNET`（网络访问） | 可选 | 仅用于「关于」中检查与下载应用更新（官网下载页与 GitHub Releases） |
+| `INTERNET`（网络访问） | 可选 | 用于「关于」中检查与下载应用更新（官网下载页与 GitHub Releases），以及按需拉取官网（`miniwindow.jiushuin.com`）发布的可选公告 |
 | `REQUEST_INSTALL_PACKAGES`（安装未知应用） | 可选 | 在完成包名、版本与签名校验后，拉起系统安装器安装已下载的更新 APK |
 
 ### 已知限制
@@ -211,4 +211,5 @@ MiniWindow 通过 Xposed 接入 Android 系统框架（`system_server`）、Syst
 [MiniWindow](https://github.com/JiuShuIn/MiniWindow) 由 [JiuShuIn](https://github.com/JiuShuIn) 开发与维护，采用 [GNU GPL 第 3 版或更高版本](LICENSE) 许可协议。
 
 - 渐进模糊渲染代码和噪声纹理来自 [Haze 1.3.1](blur-compose/src/main/assets/licenses/blur-compose/NOTICE.txt)，按 Apache-2.0 许可使用。
+- 默认字体使用 Google Sans，按 [SIL Open Font License 1.1](licenses/google-sans-ofl.txt) 许可使用。
 - 其他第三方组件与运行依赖版本见[第三方声明](NOTICE)和[运行依赖清单](licenses/android-dependencies.txt)。

@@ -1,6 +1,7 @@
 package com.jiushuin.miniwindow.core
 
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -11,8 +12,22 @@ object WindowGeometry {
     const val PORTRAIT_ASPECT = 20f / 35f
     const val LANDSCAPE_ASPECT = 35f / 20f
     const val DEFAULT_CORNER_DP = 22f
+    const val NORMAL_DRAG_EDGE_FRACTION = 0.12f
+    const val DRAG_INERTIA_DECAY = 14f
+    const val DRAG_INERTIA_STIFFNESS = DRAG_INERTIA_DECAY * DRAG_INERTIA_DECAY
+    const val DRAG_INERTIA_DAMPING = 1f
+    const val DRAG_INERTIA_MIN_SPEED_DP = 18f
+    const val DRAG_INERTIA_MAX_SPEED_DP = 1000f
+    const val DRAG_INERTIA_OVERSHOOT_DP = 14f
 
     data class Size(val width: Int, val height: Int)
+    data class DragGlide(val targetX: Int, val targetY: Int, val vx: Float, val vy: Float) {
+        val hasVelocity get() = vx != 0f || vy != 0f
+    }
+
+    /** Hyperbolic rubber-band compression for boundary overshoot during momentum glides. */
+    fun rubberBand(overshoot: Float, limit: Float): Float =
+        if (overshoot <= 0f || limit <= 0f) 0f else overshoot * limit / (overshoot + limit)
 
     class Viewport(
         val width: Int,
@@ -39,6 +54,114 @@ object WindowGeometry {
             return intArrayOf(
                 (clampedLeft + w / 2f - halfScreenW).roundToInt(),
                 (clampedTop + h / 2f - halfScreenH).roundToInt()
+            )
+        }
+
+        /** Project release velocity to a clamped normal-zone rest point for viscous inertia glides. */
+        fun projectDragGlide(
+            startOffsetX: Float,
+            startOffsetY: Float,
+            w: Int,
+            h: Int,
+            rawVx: Float,
+            rawVy: Float,
+            blockedTop: Boolean = false,
+            blockedBottom: Boolean = false,
+            edgeMarginFraction: Float = NORMAL_DRAG_EDGE_FRACTION,
+        ): DragGlide {
+            var vx = if (rawVx.isFinite()) rawVx else 0f
+            var vy = if (rawVy.isFinite()) rawVy else 0f
+            if (blockedTop && vy < 0f) vy = 0f
+            if (blockedBottom && vy > 0f) vy = 0f
+            val speed = hypot(vx, vy)
+            val minSpeed = DRAG_INERTIA_MIN_SPEED_DP * density
+            val maxSpeed = DRAG_INERTIA_MAX_SPEED_DP * density
+            if (speed < minSpeed) {
+                vx = 0f
+                vy = 0f
+            } else if (speed > maxSpeed) {
+                val scale = maxSpeed / speed
+                vx *= scale
+                vy *= scale
+            }
+            val minOffsetX = -(w * 0.6f) + w / 2f - width / 2f
+            val maxOffsetX = (width - w * 0.4f) + w / 2f - width / 2f
+            val minTop = statusBarHeightPx.toFloat()
+            val maxTop = (height - navBarHeightPx - topPillHeightPx - 36f * density).coerceAtLeast(minTop)
+            val minOffsetY = minTop + h / 2f - height / 2f
+            val maxOffsetY = maxTop + h / 2f - height / 2f
+
+            val rawEdgeMinX = (width * edgeMarginFraction - width / 2f).coerceIn(minOffsetX, maxOffsetX)
+            val rawEdgeMaxX = (width * (1f - edgeMarginFraction) - width / 2f).coerceIn(minOffsetX, maxOffsetX)
+            val safeStartX = startOffsetX.coerceIn(minOffsetX, maxOffsetX)
+            val glideMinX = min(safeStartX, min(rawEdgeMinX, rawEdgeMaxX))
+            val glideMaxX = max(safeStartX, max(rawEdgeMinX, rawEdgeMaxX))
+
+            val projX = (startOffsetX + vx / DRAG_INERTIA_DECAY).coerceIn(glideMinX, glideMaxX)
+            val projY = (startOffsetY + vy / DRAG_INERTIA_DECAY).coerceIn(minOffsetY, maxOffsetY)
+            val clamped = clampDragOffset(projX.roundToInt(), projY.roundToInt(), w, h)
+            return DragGlide(clamped[0], clamped[1], vx, vy)
+        }
+
+        @PublishedApi
+        internal fun cushionX(
+            offsetX: Float,
+            startOffsetX: Float,
+            targetX: Int,
+            w: Int,
+            edgeMarginFraction: Float,
+        ): Float {
+            val minOffsetX = -(w * 0.6f) + w / 2f - width / 2f
+            val maxOffsetX = (width - w * 0.4f) + w / 2f - width / 2f
+            val rawEdgeMinX = (width * edgeMarginFraction - width / 2f).coerceIn(minOffsetX, maxOffsetX)
+            val rawEdgeMaxX = (width * (1f - edgeMarginFraction) - width / 2f).coerceIn(minOffsetX, maxOffsetX)
+            val boundMinX = minOf(min(rawEdgeMinX, rawEdgeMaxX), targetX.toFloat(), startOffsetX)
+            val boundMaxX = maxOf(max(rawEdgeMinX, rawEdgeMaxX), targetX.toFloat(), startOffsetX)
+            val limit = DRAG_INERTIA_OVERSHOOT_DP * density
+            return when {
+                offsetX < boundMinX -> boundMinX - rubberBand(boundMinX - offsetX, limit)
+                offsetX > boundMaxX -> boundMaxX + rubberBand(offsetX - boundMaxX, limit)
+                else -> offsetX
+            }
+        }
+
+        @PublishedApi
+        internal fun cushionY(
+            offsetY: Float,
+            startOffsetY: Float,
+            targetY: Int,
+            h: Int,
+        ): Float {
+            val minTop = statusBarHeightPx.toFloat()
+            val maxTop = (height - navBarHeightPx - topPillHeightPx - 36f * density).coerceAtLeast(minTop)
+            val minOffsetY = minTop + h / 2f - height / 2f
+            val maxOffsetY = maxTop + h / 2f - height / 2f
+            val boundMinY = minOf(minOffsetY, targetY.toFloat(), startOffsetY)
+            val boundMaxY = maxOf(maxOffsetY, targetY.toFloat(), startOffsetY)
+            val limit = DRAG_INERTIA_OVERSHOOT_DP * density
+            return when {
+                offsetY < boundMinY -> boundMinY - rubberBand(boundMinY - offsetY, limit)
+                offsetY > boundMaxY -> boundMaxY + rubberBand(offsetY - boundMaxY, limit)
+                else -> offsetY
+            }
+        }
+
+        /** C1-compress only spring excursions past the glide bounds while keeping interior paths exact. */
+        inline fun cushionDragOffset(
+            offsetX: Float,
+            offsetY: Float,
+            startOffsetX: Float,
+            startOffsetY: Float,
+            targetX: Int,
+            targetY: Int,
+            w: Int,
+            h: Int,
+            edgeMarginFraction: Float = NORMAL_DRAG_EDGE_FRACTION,
+            apply: (x: Float, y: Float) -> Unit,
+        ) {
+            apply(
+                cushionX(offsetX, startOffsetX, targetX, w, edgeMarginFraction),
+                cushionY(offsetY, startOffsetY, targetY, h),
             )
         }
 

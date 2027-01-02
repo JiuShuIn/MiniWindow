@@ -54,11 +54,6 @@ fun AppearanceScreen(
                 SettingsGroup(stringResource(R.string.appearance_group_window)) {
                     CompactSwitchRow(
                         title = stringResource(R.string.appearance_custom_dpi),
-                        subtitle = if (state.customDpiEnabled) {
-                            stringResource(R.string.appearance_custom_dpi_on, state.windowDpi)
-                        } else {
-                            stringResource(R.string.appearance_custom_dpi_off)
-                        },
                         checked = state.customDpiEnabled,
                         onCheckedChange = state::updateCustomDpiEnabled
                     )
@@ -72,7 +67,6 @@ fun AppearanceScreen(
                                     range = WindowOptions.DPI_RANGE,
                                     unit = "dpi",
                                     step = 10,
-                                    helper = stringResource(R.string.appearance_dpi_helper),
                                     onValueChange = state::updateWindowDpi
                                 )
                             }
@@ -86,7 +80,6 @@ fun AppearanceScreen(
                             range = WindowOptions.DIM_RANGE,
                             unit = "%",
                             step = 5,
-                            helper = stringResource(R.string.appearance_dim_helper),
                             onValueChange = state::updateDimmingAmount
                         )
                     }
@@ -97,7 +90,6 @@ fun AppearanceScreen(
                 SettingsGroup(stringResource(R.string.appearance_group_app)) {
                     CompactSwitchRow(
                         title = stringResource(R.string.appearance_live_blur),
-                        subtitle = stringResource(R.string.appearance_live_blur_subtitle),
                         checked = state.liveBlur,
                         onCheckedChange = state::updateLiveBlur
                     )
@@ -117,7 +109,6 @@ fun AppearanceScreen(
                                 Column {
                                     RadioSettingRow(
                                         title = stringResource(R.string.appearance_theme_system),
-                                        summary = stringResource(R.string.appearance_theme_system_summary),
                                         selected = state.themeMode == AppThemeMode.SYSTEM,
                                         enabled = true
                                     ) {
@@ -126,7 +117,6 @@ fun AppearanceScreen(
                                     }
                                     RadioSettingRow(
                                         title = stringResource(R.string.appearance_theme_dark),
-                                        summary = stringResource(R.string.appearance_theme_dark_summary),
                                         selected = state.themeMode == AppThemeMode.DARK,
                                         enabled = true
                                     ) {
@@ -135,7 +125,6 @@ fun AppearanceScreen(
                                     }
                                     RadioSettingRow(
                                         title = stringResource(R.string.appearance_theme_light),
-                                        summary = stringResource(R.string.appearance_theme_light_summary),
                                         selected = state.themeMode == AppThemeMode.LIGHT,
                                         enabled = true
                                     ) {
@@ -162,7 +151,6 @@ fun AppearanceScreen(
                                 Column {
                                     RadioSettingRow(
                                         title = stringResource(R.string.appearance_language_system),
-                                        summary = stringResource(R.string.appearance_language_system_summary),
                                         selected = state.appLanguage == AppLanguage.SYSTEM,
                                         enabled = true
                                     ) {
@@ -171,7 +159,6 @@ fun AppearanceScreen(
                                     }
                                     RadioSettingRow(
                                         title = stringResource(R.string.appearance_language_zh),
-                                        summary = stringResource(R.string.appearance_language_zh_summary),
                                         selected = state.appLanguage == AppLanguage.ZH_CN,
                                         enabled = true
                                     ) {
@@ -180,7 +167,6 @@ fun AppearanceScreen(
                                     }
                                     RadioSettingRow(
                                         title = stringResource(R.string.appearance_language_en),
-                                        summary = stringResource(R.string.appearance_language_en_summary),
                                         selected = state.appLanguage == AppLanguage.EN,
                                         enabled = true
                                     ) {

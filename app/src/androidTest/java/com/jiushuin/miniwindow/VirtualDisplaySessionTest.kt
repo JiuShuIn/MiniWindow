@@ -1,12 +1,16 @@
 package com.jiushuin.miniwindow
 
 import android.graphics.SurfaceTexture
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Debug
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jiushuin.miniwindow.core.FullscreenGeometry
@@ -14,6 +18,8 @@ import com.jiushuin.miniwindow.host.runtime.VirtualDisplaySession
 import com.jiushuin.miniwindow.host.runtime.FullscreenTransition
 import com.jiushuin.miniwindow.host.runtime.SwipeWindowTransition
 import com.jiushuin.miniwindow.host.runtime.WindowCard
+import com.jiushuin.miniwindow.host.window.CornerResize
+import com.jiushuin.miniwindow.host.window.WindowDrag
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -66,6 +72,83 @@ class VirtualDisplaySessionTest {
         } finally {
             session.release()
             textures.forEach { it.release() }
+        }
+    }
+
+    @Test fun cancelledPrewarmCannotPublishIntoAReopenedSession() {
+        val manager = context.getSystemService(DisplayManager::class.java)
+        val session = VirtualDisplaySession(context)
+        val first = SurfaceTexture(false).apply { setDefaultBufferSize(320, 480) }
+        val second = SurfaceTexture(false).apply { setDefaultBufferSize(480, 320) }
+        val cancelledCallbacks = AtomicInteger()
+        val done = CountDownLatch(1)
+        val id = AtomicInteger(-1)
+        try {
+            instrumentation.runOnMainSync {
+                session.connectAsync(first, 320, 480, 160) { cancelledCallbacks.incrementAndGet() }
+                assertTrue(session.connecting)
+                session.release(prewarmOnly = true)
+                assertFalse(session.connecting)
+                session.connectAsync(second, 480, 320, 160) { result ->
+                    if (Looper.getMainLooper().isCurrentThread && session.attached && !session.connecting) {
+                        id.set(result.getOrDefault(-1))
+                    }
+                    done.countDown()
+                }
+            }
+            assertTrue("Reopen did not finish", done.await(5, TimeUnit.SECONDS))
+            assertEquals(0, cancelledCallbacks.get())
+            assertTrue(id.get() > 0)
+            assertEquals(480, manager.getDisplay(id.get())?.mode?.physicalWidth)
+            assertFalse(first.isReleased || second.isReleased)
+        } finally {
+            instrumentation.runOnMainSync { session.release() }
+            first.release()
+            second.release()
+        }
+        eventually("Reopened display remained after release") { manager.getDisplay(id.get()) == null }
+    }
+
+    @Test fun movingCardUsesTheOriginalFingerEvenWhenPointerIndicesChange() {
+        val time = SystemClock.uptimeMillis()
+        fun touch(action: Int, vararg ids: Int) = MotionEvent.obtain(
+            time, time + if (action == MotionEvent.ACTION_DOWN) 0L else 12L,
+            action, ids.size,
+            Array(ids.size) { i -> MotionEvent.PointerProperties().apply {
+                id = ids[i]
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            } },
+            Array(ids.size) { i -> MotionEvent.PointerCoords().apply {
+                x = when {
+                    ids[i] != 5 -> 4f
+                    action == MotionEvent.ACTION_DOWN -> 100f
+                    else -> 200f
+                }
+                y = if (ids[i] == 5) 100f else 5f
+            } },
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        val down = touch(MotionEvent.ACTION_DOWN, 5)
+        val move = touch(MotionEvent.ACTION_MOVE, 2, 5)
+        val drag = WindowDrag(context)
+        val resize = CornerResize(false, 1f, 0, 0)
+        try {
+            drag.begin(down)
+            resize.begin(down, Rect(0, 0, 400, 600))
+            drag.move(move)
+            assertEquals(100f, drag.dx, .01f)
+            assertEquals(0f, drag.dy, .01f)
+            resize.update(move, 1080, 2300, 2f / 3f)
+            assertEquals(500f, resize.width, .01f)
+            drag.begin(down)
+            assertFalse(drag.dragging)
+            assertEquals(0f, drag.dx, .01f)
+            assertEquals(0f, drag.vx, .01f)
+        } finally {
+            drag.cancel()
+            resize.finish()
+            down.recycle()
+            move.recycle()
         }
     }
 

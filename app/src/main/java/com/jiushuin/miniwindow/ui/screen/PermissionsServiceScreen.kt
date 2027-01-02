@@ -116,7 +116,6 @@ fun PermissionsServiceScreen(
                     SettingsDivider()
                     SettingNavRow(
                         title = stringResource(R.string.perm_service_title),
-                        summary = stringResource(R.string.perm_service_summary),
                         icon = Icons.Rounded.Hub,
                         iconTint = if (state.serviceConnected) semantic.success else semantic.warning,
                         badgeText = stringResource(
@@ -160,7 +159,6 @@ fun PermissionsServiceScreen(
                                 Column {
                                     RadioSettingRow(
                                         title = stringResource(R.string.perm_keepalive_accessibility),
-                                        summary = stringResource(R.string.perm_keepalive_accessibility_summary),
                                         selected = state.keepAliveMode == SidebarAccessibilityService.MODE_ID,
                                         enabled = true
                                     ) {
@@ -181,7 +179,6 @@ fun PermissionsServiceScreen(
                                     }
                                     RadioSettingRow(
                                         title = stringResource(R.string.perm_keepalive_foreground),
-                                        summary = stringResource(R.string.perm_keepalive_foreground_summary),
                                         selected = state.keepAliveMode == SidebarForegroundService.MODE_ID,
                                         enabled = true
                                     ) {
@@ -213,7 +210,6 @@ fun PermissionsServiceScreen(
                     SettingsDivider(insetStart = BlurLayout.rowInset)
                     CompactSwitchRow(
                         title = stringResource(R.string.perm_hide_recents),
-                        subtitle = stringResource(R.string.perm_hide_recents_subtitle),
                         checked = state.hideFromRecent,
                         onCheckedChange = { hidden ->
                             state.updateHideFromRecent(hidden)

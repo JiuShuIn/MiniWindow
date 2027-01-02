@@ -47,7 +47,6 @@ fun WindowLayoutScreen(
                 SettingsGroup(stringResource(R.string.layout_group_limits)) {
                     CompactSwitchRow(
                         title = stringResource(R.string.layout_unlimited),
-                        subtitle = stringResource(R.string.layout_unlimited_subtitle),
                         checked = state.maxWindowCount == 0,
                         onCheckedChange = state::setUnlimitedWindows
                     )
@@ -106,7 +105,6 @@ fun WindowLayoutScreen(
                 SettingsGroup(stringResource(R.string.layout_group_behavior)) {
                     CompactSwitchRow(
                         title = stringResource(R.string.layout_always_show_rotate),
-                        subtitle = stringResource(R.string.layout_always_show_rotate_subtitle),
                         checked = state.alwaysShowRotate,
                         onCheckedChange = state::updateAlwaysShowRotate
                     )

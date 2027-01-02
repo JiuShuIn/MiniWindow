@@ -121,6 +121,10 @@ internal abstract class SystemTaskQuery {
                 if (runCatching { XposedHelpers.getObjectField(tc, "mFinishingTransition") }.getOrNull() != null) {
                     return@synchronized true
                 }
+                // Most handoffs run after Recents has finished. Skip walking the task tree
+                // under the WM lock if the controller explicitly reports no transitions.
+                val anyInTrans = runCatching { XposedHelpers.callMethod(tc, "inTransition") as? Boolean }.getOrNull()
+                if (anyInTrans == false) return@synchronized false
                 val root = XposedHelpers.getObjectField(atm, "mRootWindowContainer")
                 val task = if (root != null) findTaskInRoot(root, taskId) else null
                 if (task != null) {
@@ -131,12 +135,7 @@ internal abstract class SystemTaskQuery {
 
                     // Also guard while a Display 0 Shell Transition (e.g. Recents->Home) is still playing/collecting
                     val taskDisplayId = runCatching { XposedHelpers.callMethod(task, "getDisplayId") as Int }.getOrDefault(-1)
-                    if (taskDisplayId == Display.DEFAULT_DISPLAY) {
-                        val anyInTrans = runCatching {
-                            XposedHelpers.callMethod(tc, "inTransition") as Boolean
-                        }.getOrDefault(false)
-                        if (anyInTrans) return@synchronized true
-                    }
+                    if (taskDisplayId == Display.DEFAULT_DISPLAY && anyInTrans == true) return@synchronized true
                 }
                 false
             }

@@ -7,6 +7,7 @@ import androidx.lifecycle.MutableLiveData
 import com.jiushuin.miniwindow.data.PrefKeys
 import com.jiushuin.miniwindow.ipc.WindowClient
 import com.jiushuin.miniwindow.update.AppUpdateManager
+import com.jiushuin.miniwindow.update.RemoteNoticeManager
 
 class MiniWindowApplication : Application() {
     companion object {
@@ -28,6 +29,7 @@ class MiniWindowApplication : Application() {
         settings.registerOnSharedPreferenceChangeListener(observeSettings)
         WindowClient.initialize(this)
         AppUpdateManager.initialize(this)
+        RemoteNoticeManager.initialize(this)
     }
 
     fun syncConfigToService() {

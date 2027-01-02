@@ -46,6 +46,7 @@ object LauncherSwipeHook {
     }
     @Volatile
     private var cachedWidths: IntArray? = null
+    private var dropMetrics: DropMetrics? = null
     @Volatile
     private var lastTargetCacheMs = 0L
     private var hintDismissed = false
@@ -56,12 +57,13 @@ object LauncherSwipeHook {
     @Volatile
     private var cachedHomeTarget: Any? = null
     private var gestureInProgress: SwipeArbiter.Gesture? = null
-    private var preview: Preview? = null
+    @Volatile private var preview: Preview? = null
     private val swipes = SwipeArbiter()
     @Volatile
     private var gestureStartedInLandscape = false
     @Volatile
     private var touchDownLandscape = false
+    private var touchShortSide = Int.MAX_VALUE
 
     // Cached reflection fields to eliminate per-frame superclass traversal
     @Volatile private var mCurrentShiftField: Field? = null
@@ -150,7 +152,7 @@ object LauncherSwipeHook {
 
     private fun refreshBridgeCacheAsync() {
         val now = SystemClock.uptimeMillis()
-        val hasCache = cachedWidths != null
+        val hasCache = cachedWidths?.let { it[2] == 0 || it[2] == touchShortSide } == true
         if (now - lastTargetCacheMs < (if (hasCache) TARGET_CACHE_TTL_MS else 500L)) return
         lastTargetCacheMs = now
         bridgeExecutor.execute {
@@ -158,7 +160,7 @@ object LauncherSwipeHook {
                 val mgr = ShellWindowConnection.connect() ?: return@execute
                 // Resolve capabilities on the bridge worker before the release animation.
                 val version = runCatching { animation.hostVersion(mgr) }.getOrDefault(0)
-                val widths = IntArray(2)
+                val widths = IntArray(3)
                 val language = if (version >= CONFIGURATION_KERNEL) {
                     mgr.getSwipeConfiguration(widths)
                 } else {
@@ -216,16 +218,16 @@ object LauncherSwipeHook {
             .observe {
                 before {
                     val ev = it.args.getOrNull(0) as? MotionEvent ?: return@before
-                    val sysDm = Resources.getSystem().displayMetrics
-                    val shortSide = min(sysDm.widthPixels, sysDm.heightPixels)
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
+                            val sysDm = Resources.getSystem().displayMetrics
                             isFingerDown = true
                             cancelPostLiftCleanup()
                             lastTouchRawX = ev.rawX
                             lastTouchRawY = ev.rawY
                             lastTouchTimeMs = SystemClock.uptimeMillis()
-                            touchDownLandscape = sysDm.widthPixels > sysDm.heightPixels || ev.rawX > shortSide
+                            touchShortSide = min(sysDm.widthPixels, sysDm.heightPixels)
+                            touchDownLandscape = sysDm.widthPixels > sysDm.heightPixels || ev.rawX > touchShortSide
                         }
                         MotionEvent.ACTION_MOVE -> {
                             isFingerDown = true
@@ -233,7 +235,7 @@ object LauncherSwipeHook {
                             lastTouchRawX = ev.rawX
                             lastTouchRawY = ev.rawY
                             lastTouchTimeMs = SystemClock.uptimeMillis()
-                            if (!touchDownLandscape && ev.rawX > shortSide) {
+                            if (!touchDownLandscape && ev.rawX > touchShortSide) {
                                 touchDownLandscape = true
                             }
                         }
@@ -266,19 +268,25 @@ object LauncherSwipeHook {
         val task = invoke(holder, "getTask") ?: invoke(view, "getTask") ?: return null
         val key = field(task, "key") ?: return null
         val profile = field(key, "userId") as? Int ?: return null
-        val id = sequenceOf(task to "taskId", key to "id", key to "taskId")
-            .mapNotNull { (obj, name) -> field(obj, name) as? Int }.firstOrNull { it > 0 } ?: -1
+        val id = (field(task, "taskId") as? Int)?.takeIf { it > 0 }
+            ?: (field(key, "id") as? Int)?.takeIf { it > 0 }
+            ?: (field(key, "taskId") as? Int)?.takeIf { it > 0 } ?: -1
         val app = invoke(task, "getTopComponent") as? ComponentName
             ?: field(task, "topActivity") as? ComponentName ?: return null
         return RecentTask(app, profile, id)
     }
+
+    private class DropMetrics(
+        val screen: Rect, val displayRotation: Int?, val density: Float,
+        val reportedW: Int, val reportedH: Int, val statusBar: Int, val navigationBar: Int,
+    )
 
     private data class Drop(
         val source: RecentTask,
         val x: Int,
         val y: Int,
         val wide: Boolean,
-        val screen: Rect,
+        val metrics: DropMetrics,
     )
 
     /** Resolve Quickstep constants once at installation, outside gesture processing. */
@@ -307,7 +315,7 @@ object LauncherSwipeHook {
                 lastObservedProgress = -1f
                 val context = (getRecentsViewCached(handler) as? View)?.context
                 gestureStartedInLandscape = gestureWide(handler, gesture, touchDownLandscape) ||
-                    isDisplay0Landscape(context) || screenBounds(context).run { width() > height() }
+                    isDisplay0Landscape(context) || context?.resources?.displayMetrics?.run { widthPixels > heightPixels } == true
                 val state = getGestureStateCached(handler) ?: return@after
                 val onChosen = Runnable {
                     if (!swipes.current(gesture)) return@Runnable
@@ -415,29 +423,29 @@ object LauncherSwipeHook {
 
         val pullFraction = ((progress - SwipeProgress.SHOW) / (SwipeProgress.ENTER - SwipeProgress.SHOW)).coerceIn(0f, 1f)
         if (progress >= SwipeProgress.SHOW) {
-            if (!swipePrompt.visible) refreshBridgeCacheAsync()
-            val prompt = swipePrompt.show(handler) ?: return
-            val parallaxX = computeParallaxX(prompt)
-            val armed: Boolean
+            var haptic = false
             if (progress >= SwipeProgress.ENTER) {
-                armed = true
                 if (!thresholdArmed) {
                     thresholdArmed = true
+                    // A fast fling can cross SHOW and ENTER in the same update.
+                    // Enqueue the host request before the synchronous prompt attachment.
                     runCatching { prewarm(handler) }.onFailure { HostLog.d("Skipping early swipe preparation", it) }
                     if (!hintHapticFired) {
                         hintHapticFired = true
-                        runCatching { prompt.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                        haptic = true
                     }
                 }
             } else if (progress < SwipeProgress.EXIT) {
                 if (thresholdArmed) preview?.retreat()
                 thresholdArmed = false
                 hintHapticFired = false
-                armed = false
-            } else {
-                armed = thresholdArmed
             }
-            prompt.updateState(parallaxX, pullFraction, armed)
+            // If the first update already armed the gesture, send its preparation
+            // ahead of any synchronous configuration query on the bridge executor.
+            if (!swipePrompt.visible) refreshBridgeCacheAsync()
+            val prompt = swipePrompt.show(handler) ?: return
+            if (haptic) runCatching { prompt.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+            prompt.updateState(computeParallaxX(prompt), pullFraction, thresholdArmed)
         } else {
             if (thresholdArmed) preview?.retreat()
             thresholdArmed = false
@@ -465,15 +473,27 @@ object LauncherSwipeHook {
         val tile = XposedHelpers.callMethod(recents, "getRunningTaskView") ?: return null
         val task = readRecent(tile) ?: return null
         val (x, y) = resolveDropAnchor(handler)
-        // Use the same window metrics for the orientation and geometry of this drop.
-        val screen = screenBounds(recents.context)
+        // Snapshot once per gesture. Recheck the axes on release because home
+        // and the running task can rotate independently during a swipe.
+        val context = recents.context
+        val dm = context.resources.displayMetrics
+        val rotation = recents.display?.rotation
+        val metrics = dropMetrics?.takeIf {
+            it.displayRotation == rotation && it.reportedW == dm.widthPixels &&
+                it.reportedH == dm.heightPixels && it.density == dm.density
+        } ?: DropMetrics(
+            screenBounds(context), rotation, dm.density, dm.widthPixels, dm.heightPixels,
+            context.systemDimenPx("status_bar_height", 32f), context.systemDimenPx("navigation_bar_height", 24f),
+        ).also { dropMetrics = it }
+        val screen = metrics.screen
         val wide = gestureWide(handler, gesture, gestureStartedInLandscape || touchDownLandscape) ||
             screen.width() > screen.height() || x > min(screen.width(), screen.height()) ||
-            isDisplay0Landscape(recents.context)
-        return Drop(task, x, y, wide, screen)
+            rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270 ||
+            (rotation == null && isDisplay0Landscape(context))
+        return Drop(task, x, y, wide, metrics)
     }
 
-    private fun sendPreparation(gesture: SwipeArbiter.Gesture, target: Drop, rect: RectF) {
+    private fun sendPreparation(gesture: SwipeArbiter.Gesture, target: Drop, rect: RectF, owner: Preview? = null) {
         val task = target.source
         if (task.id <= 0) return
         val left = rect.left.roundToInt()
@@ -481,8 +501,13 @@ object LauncherSwipeHook {
         val width = rect.width().roundToInt() and -2
         val height = rect.height().roundToInt() and -2
         bridgeExecutor.execute {
-            if (swipes.current(gesture)) runCatching {
-                ShellWindowConnection.connect()?.prepareSwipeWindowBounds(
+            if (!swipes.current(gesture) || (owner != null && preview !== owner)) return@execute
+            runCatching {
+                val host = ShellWindowConnection.connect() ?: return@execute
+                // Connection setup can outlast a fling. The final drop sends the
+                // latest bounds, so a queued prewarm must not allocate an older scene.
+                if (!swipes.current(gesture) || (owner != null && preview !== owner)) return@execute
+                host.prepareSwipeWindowBounds(
                     task.component, task.profile, task.id, left, top, width, height, target.wide
                 )
             }
@@ -499,7 +524,7 @@ object LauncherSwipeHook {
         private val lease = SwipePrewarm(SystemClock.uptimeMillis())
 
         fun start() {
-            sendPreparation(gesture, target, bounds)
+            sendPreparation(gesture, target, bounds, this)
             schedule()
         }
 
@@ -527,7 +552,7 @@ object LauncherSwipeHook {
             // A valid drop can arrive just after ACTION_UP. Leave the existing
             // preview in place until onDrop or post-lift cleanup consumes it.
             if (!isFingerDown || activeHandlerRef?.get() == null || hintDismissed) return
-            if (lease.renew(now)) sendPreparation(gesture, target, bounds)
+            if (lease.renew(now)) sendPreparation(gesture, target, bounds, this)
             schedule()
         }
     }
@@ -565,6 +590,7 @@ object LauncherSwipeHook {
         hintHapticFired = false
         activeHandlerRef = null
         gestureInProgress = null
+        dropMetrics = null
         cancelPrewarm()
         swipes.cancel()?.let { id ->
             bridgeExecutor.execute { runCatching { ShellWindowConnection.connect()?.cancelSwipeWindow(id) } }
@@ -660,18 +686,20 @@ object LauncherSwipeHook {
     }
 
     private fun dropGeometry(context: Context, target: Drop): LauncherSwipeAnimation.Geometry {
-        val (_, anchorX, anchorY, isLandscape, bounds) = target
-        val dp = context.resources.displayMetrics.density
+        val (_, anchorX, anchorY, isLandscape, metrics) = target
+        val dp = metrics.density
+        val bounds = metrics.screen
         val screenW = bounds.width()
         val screenH = bounds.height()
 
-        val cached = cachedWidths?.get(if (isLandscape) 1 else 0) ?: 0
+        val cached = cachedWidths?.takeIf { it[2] == 0 || it[2] == min(screenW, screenH) }
+            ?.get(if (isLandscape) 1 else 0) ?: 0
         val size = WindowGeometry.swipeSize(screenW, screenH, dp, isLandscape, cached)
         val w = size.width and -2
         val h = size.height and -2
 
-        val statusBarH = context.systemDimenPx("status_bar_height", 32f)
-        val navBarH = context.systemDimenPx("navigation_bar_height", 24f)
+        val statusBarH = metrics.statusBar
+        val navBarH = metrics.navigationBar
         val sideSafe = 8f * dp
         val topSafe = statusBarH + 8f * dp
         val bottomSafe = screenH - navBarH - 8f * dp
@@ -681,8 +709,7 @@ object LauncherSwipeHook {
         val turns = isLandscape && screenW < screenH
         var ay = rawAy
         if (turns && anchorX >= 0 && anchorY >= 0 && rawAy <= screenW) {
-            val rotation = context.getSystemService(DisplayManager::class.java)
-                ?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+            val rotation = metrics.displayRotation
             WindowGeometry.homeAnchor(rawAx, rawAy, screenW, screenH, rotation == Surface.ROTATION_270) { _, y ->
                 ay = y
             }

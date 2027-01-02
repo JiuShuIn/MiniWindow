@@ -7,6 +7,7 @@ import android.view.Surface
 import com.jiushuin.miniwindow.core.WindowGeometry
 import com.jiushuin.miniwindow.core.WindowOptions
 import com.jiushuin.miniwindow.host.runtime.AndroidHostServices
+import com.jiushuin.miniwindow.host.runtime.DisplayChangeObserver
 import com.jiushuin.miniwindow.host.runtime.WindowRuntime
 import com.jiushuin.miniwindow.platform.systemDimenPx
 import kotlin.math.max
@@ -42,6 +43,7 @@ internal class WindowLayout(
     }
 
     private fun resolveRealDisplayBounds(): Rect {
+        DisplayChangeObserver.displayBounds()?.let { return it }
         val bounds = runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.bounds }.getOrNull()
         if (bounds != null && !bounds.isEmpty) return bounds
         val size = android.graphics.Point()
@@ -57,7 +59,7 @@ internal class WindowLayout(
         return Rect(0, 0, dm.widthPixels, dm.heightPixels)
     }
 
-    val topPillHeightPx: Int get() = (28f * density).roundToInt()
+    val topPillHeightPx: Int get() = (38f * density).roundToInt()
     var statusBarHeightPx = 0
         private set
     var navBarHeightPx = 0

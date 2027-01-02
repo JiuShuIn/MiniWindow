@@ -4,6 +4,25 @@
 
 按版本记录内核与应用端的代码变更、接口调整与测试补充。正式版本面向用户的更新说明见[应用升级日志](changelog.md)。
 
+## V1.2.1 · Build 107（内核 95）
+
+相对 V1.2.0（`c56f424`，tag `V1.2.0`）的完整技术变更汇总。
+
+### 内核与系统运行时（Kernel 95）
+
+- **版本递增**：`app/build.gradle.kts` 将 `miniWindowKernelBuild` 从 `90` 递增至 `95`。
+- **拖动惯性与弹簧物理**：`WindowGeometry.kt` 新增 `NORMAL_DRAG_EDGE_FRACTION`、`DRAG_INERTIA_*` 常量、`DragGlide`、`rubberBand()`、`Viewport.projectDragGlide()` 与 `Viewport.cushionDragOffset()`；`WindowSpring.kt` 支持可配置的 `restOffset`/`restVelocity`；`WindowMotion.kt` 将 `SpringAnimator` 改为亚像素（`0.05f`）浮点更新并补偿首帧时间差，同时调快 `MiniWindowMotion`（`stiffness = 300/310`、`dampingRatio = 0.85`）；`WindowScene.settleTopDrag()` 接入惯性滑行与边缘缓冲，移除 `slideUpAndClose()` 与 `MiniDrag.close()`。
+- **多指追踪与顶部控制区尺寸**：`WindowGestures.kt` 中的 `WindowDrag` 与 `CornerResize` 改为按初始 `pointerId` 追踪触点与速度（`findPointerIndex`、`getRawX(index)`、`getXVelocity(pointerId)`）；`WindowScene.kt` 为 `WindowCard` 关闭 `isMotionEventSplittingEnabled`，在拖动开始时取消延迟单击回调，并在多指中断与 `forwardingTouch` 派发中补充边界防护；`WindowLayout.kt` 将顶部三点高度调整为 `38dp`，`WindowControls.kt` 将顶部三点最大宽度增至 `128dp`（比例 `46%`），弹出菜单顶部间距调整为 `28dp`。
+- **异步虚拟显示与上滑交接**：`VirtualDisplaySession.kt` 新增 `connectAsync()` 与空闲自动退出的守护线程池（`MiniWindow-Display`），将延迟释放移入后台执行，`WindowScene.ensureVirtualDisplayAttached()` 在异常时保留主线程回退路径；`LauncherSwipeHook.kt` 提前快速上滑的预热入队、按手势缓存 `DropMetrics` 并与 `WindowHostBinder.getSwipeConfiguration()` 同步 3 元素短边宽度缓存；`LauncherSwipeAnimation.kt` 按 `SpringFrame.owner` 与 `activeHandler()` 隔离连续滑动；`LauncherSwipePrompt.kt` 支持 `480 ms` 提示层暂存复用与首选窗口类型缓存；`DisplayChangeObserver.kt` 新增 `matchesScreen()` / `displayBounds()`，`SystemTaskQuery.kt` 在 `inTransition() == false` 时提前短路。
+- **测试补充**：扩展 `MotionTest`、`WindowGeometryTest` 与 `VirtualDisplaySessionTest`。
+
+### 应用端、界面与官网（Build 107）
+
+- **版本递增**：`app/build.gradle.kts` 将 `miniWindowVersion` 递增至 `1.2.1`、`miniWindowBuild` 递增至 `107`。
+- **Google Sans 字体与许可**：内置 `app/src/main/res/font/google_sans.ttf`、`google_sans_family.xml` 与 `licenses/google-sans-ofl.txt`；新增 `ui/AppTypography.kt`（`GoogleSansFontFamily`），在 `blur-compose` 的 `BlurTheme.kt` 新增 `blurTypography(fontFamily)`；接入 `MiniWindowApp.kt`、`themes.xml`、`view_picker_grid.xml`、`item_picker_app.xml`、`AppAlphabetIndex.kt`、`NOTICE` 与 `AboutScreen.kt`。
+- **设置页精简与首页底部卡片**：精简 `WindowLayoutScreen`、`FrameRateSettingsScreen`、`SidebarNotificationScreen`、`AppearanceScreen`、`PermissionsServiceScreen`、`AboutScreen` 的冗余副标题（`BlurContainers.kt` 中 `RadioSettingRow.summary` 改为可空，同步清理中英未用字符串）；新增可关闭的 `StarPromptBanner`（`ic_github.xml`、`PrefKeys.STAR_BANNER_DISMISSED`）及官网驱动公告子系统 `update/RemoteNotice.kt`（`RemoteNoticeParser`、`RemoteNoticeController`、`RemoteNoticeManager`，从 `UpdateParser.kt` 暴露 `MiniJsonReader`，接入 `MiniWindowApplication`、`AppPreferences`、`MiniWindowState`、`HomeScreen`），并补充 `RemoteNoticeTest`。
+- **官网与媒体资源**：更新 `docx/media/` 双语截图、`web/public/showcase/` 与 `web/src/assets/screens/` 展示资源及 `showcaseManifest.ts`；升级移动端顶部弹出导航菜单（`Header.astro`、`BaseLayout.astro`、`global.css`、`docs.css`）；更新 `web/src/data/project.ts` 的 `FALLBACK_VERSION`；新增默认未启用的 `web/public/app/notice.json`（`enabled: false`）、`robots.txt` 的 `/app/` 规则与 `_headers` 缓存策略。
+
 ## V1.2.0 · Build 95（内核 90）
 
 相对 V1.1.0（`9b896f6`，tag `V1.1.0`）的完整技术变更汇总。

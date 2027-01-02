@@ -32,6 +32,8 @@ import com.jiushuin.miniwindow.platform.AppThemeMode
 import com.jiushuin.miniwindow.platform.PermissionUtils
 import com.jiushuin.miniwindow.update.AppUpdateManager
 import com.jiushuin.miniwindow.update.InstallLaunchResult
+import com.jiushuin.miniwindow.update.RemoteNotice
+import com.jiushuin.miniwindow.update.RemoteNoticeManager
 import com.jiushuin.miniwindow.update.UpdateUiState
 import com.jiushuin.miniwindow.update.hasUpdate
 import kotlinx.coroutines.CoroutineScope
@@ -104,9 +106,13 @@ class MiniWindowState(context: Context) {
         private set
     var autoDownloadUpdate by mutableStateOf(sp.getBoolean(PrefKeys.AUTO_DOWNLOAD_UPDATE, false))
         private set
+    var starBannerDismissed by mutableStateOf(sp.getBoolean(PrefKeys.STAR_BANNER_DISMISSED, false))
+        private set
     internal var updateState by mutableStateOf(AppUpdateManager.state.value)
         private set
     internal var installPromptRelease by mutableStateOf(AppUpdateManager.installPromptRelease.value)
+        private set
+    internal var remoteNotice by mutableStateOf(RemoteNoticeManager.notice.value)
         private set
     internal var installingUpdate by mutableStateOf(false)
         private set
@@ -158,6 +164,7 @@ class MiniWindowState(context: Context) {
                 sp.getInt(PrefKeys.PRIVACY_ACCEPTED_REV, -1) >= PrefKeys.PRIVACY_NOTICE_REV
             PrefKeys.AUTO_CHECK_UPDATE -> autoCheckUpdate = sp.getBoolean(PrefKeys.AUTO_CHECK_UPDATE, true)
             PrefKeys.AUTO_DOWNLOAD_UPDATE -> autoDownloadUpdate = sp.getBoolean(PrefKeys.AUTO_DOWNLOAD_UPDATE, false)
+            PrefKeys.STAR_BANNER_DISMISSED -> starBannerDismissed = sp.getBoolean(PrefKeys.STAR_BANNER_DISMISSED, false)
         }
     }
 
@@ -184,6 +191,9 @@ class MiniWindowState(context: Context) {
         }
         scope.launch {
             AppUpdateManager.installPromptRelease.collectLatest { installPromptRelease = it }
+        }
+        scope.launch {
+            RemoteNoticeManager.notice.collectLatest { remoteNotice = it }
         }
     }
 
@@ -226,6 +236,7 @@ class MiniWindowState(context: Context) {
         privacyAccepted = true
         sp.edit { putInt(PrefKeys.PRIVACY_ACCEPTED_REV, PrefKeys.PRIVACY_NOTICE_REV) }
         checkForUpdatesOnOpen()
+        refreshRemoteNoticeOnOpen()
     }
 
     private fun applyOptions(value: WindowOptions) {
@@ -376,6 +387,12 @@ class MiniWindowState(context: Context) {
         sp.edit { putInt(PrefKeys.THEME_MODE, mode.prefValue) }
     }
 
+    fun dismissStarBanner() {
+        if (starBannerDismissed) return
+        starBannerDismissed = true
+        sp.edit { putBoolean(PrefKeys.STAR_BANNER_DISMISSED, true) }
+    }
+
     fun updateAppLanguage(language: AppLanguage) {
         if (language == appLanguage) return
         selectedLanguage = language
@@ -427,6 +444,16 @@ class MiniWindowState(context: Context) {
         AppUpdateManager.dismissInstallPrompt()
     }
 
+    fun dismissRemoteNotice(id: String) {
+        RemoteNoticeManager.dismiss(id)
+    }
+
+    fun refreshRemoteNoticeOnOpen() {
+        if (privacyAccepted) {
+            RemoteNoticeManager.refresh()
+        }
+    }
+
     internal fun installDownloadedUpdate(context: Context, onResult: (InstallLaunchResult) -> Unit) {
         if (installingUpdate) return
         scope.launch {
@@ -458,7 +485,10 @@ fun rememberMiniWindowState(): MiniWindowState {
     DisposableEffect(lifecycleOwner, state) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> state.checkForUpdatesOnOpen()
+                Lifecycle.Event.ON_START -> {
+                    state.checkForUpdatesOnOpen()
+                    state.refreshRemoteNoticeOnOpen()
+                }
                 // Also delivered on first composition when the activity is already resumed.
                 Lifecycle.Event.ON_RESUME -> state.refreshStatus()
                 else -> Unit

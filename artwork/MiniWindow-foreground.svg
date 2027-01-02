@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <linearGradient id="linear" gradientUnits="userSpaceOnUse" x1="30" y1="68" x2="76" y2="42">
+      <stop offset="0.0" stop-color="#C2DBFF" stop-opacity="1"/>
+      <stop offset="0.32" stop-color="#7CACF8" stop-opacity="1"/>
+      <stop offset="0.68" stop-color="#4285F4" stop-opacity="1"/>
+      <stop offset="1.0" stop-color="#1A73E8" stop-opacity="1"/>
+    </linearGradient>
+    <radialGradient id="radial" gradientUnits="userSpaceOnUse" cx="72" cy="62" r="32">
+      <stop offset="0.0" stop-color="#174EA6" stop-opacity="0.870588235294118"/>
+      <stop offset="0.5" stop-color="#1A73E8" stop-opacity="0.4"/>
+      <stop offset="1.0" stop-color="#1A73E8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M43,36 H65 A12,12 0 0 1 77,48 A2,2 0 0 1 75,50 H71 A2,2 0 0 1 69,48 A4,4 0 0 0 65,44 H43 A4,4 0 0 0 39,48 V60 A4,4 0 0 0 43,64 H49 A2,2 0 0 1 51,66 V70 A2,2 0 0 1 49,72 H43 A12,12 0 0 1 31,60 V48 A12,12 0 0 1 43,36 Z M60.5,54 H71.5 A5.5,5.5 0 0 1 77,59.5 V66.5 A5.5,5.5 0 0 1 71.5,72 H60.5 A5.5,5.5 0 0 1 55,66.5 V59.5 A5.5,5.5 0 0 1 60.5,54 Z" fill="url(#linear)" fill-rule="evenodd"/>
+  <path d="M43,36 H65 A12,12 0 0 1 77,48 A2,2 0 0 1 75,50 H71 A2,2 0 0 1 69,48 A4,4 0 0 0 65,44 H43 A4,4 0 0 0 39,48 V60 A4,4 0 0 0 43,64 H49 A2,2 0 0 1 51,66 V70 A2,2 0 0 1 49,72 H43 A12,12 0 0 1 31,60 V48 A12,12 0 0 1 43,36 Z M60.5,54 H71.5 A5.5,5.5 0 0 1 77,59.5 V66.5 A5.5,5.5 0 0 1 71.5,72 H60.5 A5.5,5.5 0 0 1 55,66.5 V59.5 A5.5,5.5 0 0 1 60.5,54 Z" fill="url(#radial)" fill-rule="evenodd"/>
+</svg>

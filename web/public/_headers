@@ -17,3 +17,6 @@
 
 /pagefind/*
   Cache-Control: public, max-age=3600
+
+/app/*
+  Cache-Control: public, max-age=300, must-revalidate

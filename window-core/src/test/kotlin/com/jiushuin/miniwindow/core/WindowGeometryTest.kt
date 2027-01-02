@@ -26,6 +26,79 @@ class WindowGeometryTest {
         assertArrayEquals(intArrayOf(1050, 540), viewport.clampDragOffset(2000, 1000, 500, 400))
     }
 
+    @Test fun dragGlideProjectsVelocityAndRespectsDeadzoneCapAndWalls() {
+        for (density in listOf(2f, 3f, 3.5f)) {
+            val viewport = WindowGeometry.Viewport(1080, 2400, density, 96, 64, (28f * density).toInt())
+            val dead = viewport.projectDragGlide(0f, 0f, 700, 1200, 10f * density, -10f * density)
+            assertFalse(dead.hasVelocity)
+            assertEquals(0, dead.targetX)
+            assertEquals(0, dead.targetY)
+
+            val freeVx = 280f * density
+            val freeVy = -140f * density
+            val free = viewport.projectDragGlide(0f, 0f, 700, 1200, freeVx, freeVy)
+            assertTrue(free.hasVelocity)
+            assertEquals(freeVx, free.vx, 0.001f)
+            assertEquals(freeVy, free.vy, 0.001f)
+            assertEquals((freeVx / WindowGeometry.DRAG_INERTIA_DECAY).toInt(), free.targetX)
+            assertEquals((freeVy / WindowGeometry.DRAG_INERTIA_DECAY).toInt(), free.targetY)
+
+            val capped = viewport.projectDragGlide(0f, 0f, 700, 1200, 1500f * density, 2000f * density)
+            val expectedSpeed = WindowGeometry.DRAG_INERTIA_MAX_SPEED_DP * density
+            assertEquals(expectedSpeed, kotlin.math.hypot(capped.vx, capped.vy), 0.1f)
+            assertEquals(1500f / 2000f, capped.vx / capped.vy, 0.001f)
+
+            val blockedTop = viewport.projectDragGlide(0f, -500f, 700, 1200, 100f * density, -500f * density, blockedTop = true)
+            assertEquals(0f, blockedTop.vy, 0f)
+            assertEquals(100f * density, blockedTop.vx, 0.001f)
+            val blockedBottom = viewport.projectDragGlide(0f, 500f, 700, 1200, 0f, 500f * density, blockedBottom = true)
+            assertEquals(0f, blockedBottom.vy, 0f)
+
+            val wallHit = viewport.projectDragGlide(-380f, -480f, 700, 1200, -4000f * density, -4000f * density)
+            val expectedMinX = (1080f * WindowGeometry.NORMAL_DRAG_EDGE_FRACTION - 540f).toInt()
+            val expectedClamp = viewport.clampDragOffset(wallHit.targetX, wallHit.targetY, 700, 1200)
+            assertArrayEquals(expectedClamp, intArrayOf(wallHit.targetX, wallHit.targetY))
+            assertTrue(wallHit.targetX in (expectedMinX - 1)..(expectedMinX + 1))
+
+            val outsideStart = -480f
+            val outside = viewport.projectDragGlide(outsideStart, 0f, 700, 1200, 0f, 0f)
+            assertEquals(-480, outside.targetX)
+
+            val nan = viewport.projectDragGlide(12f, -34f, 700, 1200, Float.NaN, Float.POSITIVE_INFINITY)
+            assertFalse(nan.hasVelocity)
+            assertEquals(12, nan.targetX)
+            assertEquals(-34, nan.targetY)
+        }
+    }
+
+    @Test fun rubberBandAndCushionKeepInteriorExactAndBoundExcursions() {
+        val density = 3f
+        val limit = WindowGeometry.DRAG_INERTIA_OVERSHOOT_DP * density
+        assertEquals(0f, WindowGeometry.rubberBand(0f, limit), 0f)
+        assertEquals(0f, WindowGeometry.rubberBand(-5f, limit), 0f)
+        assertEquals(0f, WindowGeometry.rubberBand(10f, 0f), 0f)
+        val eps = 0.001f
+        val slope = WindowGeometry.rubberBand(eps, limit) / eps
+        assertEquals(1f, slope, 0.001f)
+        assertTrue(WindowGeometry.rubberBand(10_000f, limit) < limit)
+
+        val viewport = WindowGeometry.Viewport(1080, 2400, density, 96, 64, 84)
+        val edgeMaxX = (1080f * (1f - WindowGeometry.NORMAL_DRAG_EDGE_FRACTION) - 540f)
+        val targetX = edgeMaxX.toInt()
+        viewport.cushionDragOffset(0f, 0f, 0f, 0f, targetX, 0, 700, 1200) { x, y ->
+            assertEquals(0f, x, 0f)
+            assertEquals(0f, y, 0f)
+        }
+        viewport.cushionDragOffset(targetX.toFloat(), 0f, 0f, 0f, targetX, 0, 700, 1200) { x, y ->
+            assertEquals(targetX.toFloat(), x, 0f)
+            assertEquals(0f, y, 0f)
+        }
+        viewport.cushionDragOffset(edgeMaxX + 500f, -2000f, 0f, 0f, targetX, -504, 700, 1200) { x, y ->
+            assertTrue(x > edgeMaxX && x < edgeMaxX + limit)
+            assertTrue(y < -504f && y > -504f - limit)
+        }
+    }
+
     @Test fun oversizeCardsKeepTopAndLeftPaddingOnSmallDisplays() {
         val viewport = WindowGeometry.Viewport(320, 240, 2f, 48, 32, 56)
         assertArrayEquals(intArrayOf(56, 94), viewport.clampLaunchAnchor(300, 220, 400, 300))

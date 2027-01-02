@@ -126,7 +126,7 @@ internal class LauncherSwipeAnimation(
     }
 
     // Each Quickstep runner owns its crop and start bounds. Never mutate the spring's own rectangle.
-    private class SpringFrame(val crop: RectF, start: RectF?, homeToWindow: Matrix?) {
+    private class SpringFrame(val owner: Target, val crop: RectF, start: RectF?, homeToWindow: Matrix?) {
         val swapped = start != null && WindowGeometry.swappedSwipeAxes(
             crop.width(), crop.height(), start.width(), start.height())
         private val origin = start?.let { RectF(it) }
@@ -218,7 +218,7 @@ internal class LauncherSwipeAnimation(
                     .takeIf { it.isNotEmpty() }
                     ?.observeAll {
                         before { param ->
-                            if (targetBounds != null) {
+                            if (targetBounds != null && param.thisObject === activeHandler()) {
                                 param.result = null
                             }
                         }
@@ -236,7 +236,7 @@ internal class LauncherSwipeAnimation(
                 .first()
                 .observe {
                     before { param ->
-                        if (targetBounds == null) return@before
+                        if (targetBounds == null || param.thisObject !== activeHandler()) return@before
                         val container = XposedHelpers.getObjectField(param.thisObject, "mContainer")
                         if (container == null) return@before
                         // Pass null taskView so SpringAnimationRunner always animates the live leash directly.
@@ -250,8 +250,8 @@ internal class LauncherSwipeAnimation(
                 methods(lshClass, "finishRecentsControllerToHome")
                     .takeIf { it.isNotEmpty() }
                     ?.observeAll {
-                        before {
-                            reveal()
+                        before { param ->
+                            if (param.thisObject === activeHandler()) reveal()
                         }
                     }
                 HostLog.d("$TAG: hooked LauncherSwipeHandlerV2.finishRecentsControllerToHome")
@@ -274,10 +274,12 @@ internal class LauncherSwipeAnimation(
                 // the turn before the launcher submits that same transaction.
                 methods(runnerClass, "onBuildTargetParams", 3).first().observe {
                     before { param ->
-                        val target = targetBounds ?: return@before
+                        val owner = handoff ?: return@before
                         val runner = param.thisObject
                         val frame = synchronized(springFrames) { springFrames[runner] } ?: return@before
-                        if (frame.swapped) frame.turnTask(matrix.get(runner) as Matrix, bounds.get(runner) as RectF, target)
+                        if (frame.owner === owner && frame.swapped) {
+                            frame.turnTask(matrix.get(runner) as Matrix, bounds.get(runner) as RectF, owner.geometry.bounds)
+                        }
                     }
                 }
                 map
@@ -286,7 +288,8 @@ internal class LauncherSwipeAnimation(
                 .first()
                 .observe {
                     before { param ->
-                        val geometry = handoff?.geometry ?: return@before
+                        val owner = handoff ?: return@before
+                        val geometry = owner.geometry
                         val targetRect = geometry.bounds
                         val progress = (param.args.getOrNull(1) as? Float)?.coerceIn(0f, 1f) ?: return@before
                         val runner = param.thisObject ?: return@before
@@ -295,9 +298,11 @@ internal class LauncherSwipeAnimation(
                         val current = (param.args.firstOrNull() as? RectF)?.takeUnless { it.isEmpty }
                         val frame = synchronized(springFrames) {
                             springFrames.getOrPut(runner) {
-                                SpringFrame(RectF(cropRectF), current, homeMap?.get(runner) as? Matrix)
+                                SpringFrame(owner, RectF(cropRectF), current, homeMap?.get(runner) as? Matrix)
                             }
                         }
+                        // A previous runner can still deliver its last frame after a new swipe.
+                        if (frame.owner !== owner) return@before
                         val initial = frame.crop
                         if (initial.isEmpty || targetRect.isEmpty) return@before
                         // The release fling is tuned for a shrinking app icon. Reduce its
@@ -332,6 +337,7 @@ internal class LauncherSwipeAnimation(
             factory.observe {
                 before { param ->
                     val rect = targetBounds ?: return@before
+                    if (param.thisObject !== activeHandler()) return@before
                     if (param.args.getOrNull(1) is RectF) param.args[1] = RectF(rect)
                 }
                 after { param ->

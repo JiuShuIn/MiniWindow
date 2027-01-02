@@ -50,6 +50,10 @@ internal object PrefKeys {
     const val PRIVACY_ACCEPTED_REV = "privacy_accepted_rev"
     const val AUTO_CHECK_UPDATE = "auto_check_update"
     const val AUTO_DOWNLOAD_UPDATE = "auto_download_update"
+    const val STAR_BANNER_DISMISSED = "star_banner_dismissed"
+    const val REMOTE_NOTICE_CACHE_JSON = "remote_notice_cache_json"
+    const val REMOTE_NOTICE_ETAG = "remote_notice_etag"
+    const val REMOTE_NOTICE_DISMISSED_IDS = "remote_notice_dismissed_ids"
 
     val WINDOW_CONFIG_KEYS = setOf(
         WINDOW_DPI,

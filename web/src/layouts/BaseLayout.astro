@@ -242,21 +242,26 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
         if (e.persisted) applyTheme(readPref(), false);
       });
 
-      // Mobile slide-over sidebar drawer
+      // Mobile Apple-style full-screen top-down flyout menu
       const menuBtn = document.querySelector<HTMLButtonElement>('[data-menu-toggle]');
       const sidebar = document.getElementById('mobile-sidebar');
-      const closeButtons = document.querySelectorAll<HTMLElement>('[data-menu-close]');
-      const backdrop = sidebar?.querySelector<HTMLElement>('.mw-sidebar-backdrop');
+      const panelScroller = sidebar?.querySelector<HTMLElement>('[data-menu-scroll]') ?? null;
 
       if (menuBtn && sidebar) {
+        const openLabel = menuBtn.dataset.openLabel ?? menuBtn.getAttribute('aria-label') ?? 'Open menu';
+        const closeLabel = menuBtn.dataset.closeLabel ?? 'Close menu';
+
         const setOpen = (open: boolean, restoreFocus = true) => {
           sidebar.dataset.open = String(open);
           sidebar.setAttribute('aria-hidden', String(!open));
           menuBtn.setAttribute('aria-expanded', String(open));
+          menuBtn.setAttribute('aria-label', open ? closeLabel : openLabel);
+          if (siteHeader) siteHeader.dataset.menuOpen = String(open);
           root.classList.toggle('mw-sidebar-open', open);
           document.body.classList.toggle('mw-sidebar-open', open);
           if (open) {
-            const firstFocusable = sidebar.querySelector<HTMLElement>('button, a');
+            if (panelScroller) panelScroller.scrollTop = 0;
+            const firstFocusable = sidebar.querySelector<HTMLElement>('a, button');
             firstFocusable?.focus({ preventScroll: true });
           } else if (restoreFocus) {
             menuBtn.focus({ preventScroll: true });
@@ -267,17 +272,15 @@ const alternateUrl = alternateHref ? new URL(alternateHref, siteOrigin).toString
           setOpen(sidebar.dataset.open !== 'true');
         });
 
-        backdrop?.addEventListener(
+        sidebar.addEventListener(
           'touchmove',
           (e) => {
-            if (e.cancelable) e.preventDefault();
+            if (!panelScroller || panelScroller.scrollHeight <= panelScroller.clientHeight + 1) {
+              if (e.cancelable) e.preventDefault();
+            }
           },
           { passive: false }
         );
-
-        for (const el of closeButtons) {
-          el.addEventListener('click', () => setOpen(false, true));
-        }
 
         for (const link of sidebar.querySelectorAll('a')) {
           link.addEventListener('click', () => setOpen(false, false));

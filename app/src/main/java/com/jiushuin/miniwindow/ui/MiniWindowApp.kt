@@ -98,7 +98,7 @@ fun MiniWindowApp(
         onDarkThemeChanged(darkTheme)
         onDispose {}
     }
-    BlurRoot(darkTheme = darkTheme, liveBlur = state.liveBlur) {
+    BlurRoot(darkTheme = darkTheme, liveBlur = state.liveBlur, fontFamily = GoogleSansFontFamily) {
         val overlay = LocalOverlayController.current
         val routeStack = remember { mutableStateListOf<MiniWindowRoute>() }
         var topReveal by remember { mutableFloatStateOf(0f) }

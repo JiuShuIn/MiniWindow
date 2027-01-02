@@ -9,21 +9,23 @@ import android.view.View
 import android.view.ViewTreeObserver
 import com.jiushuin.miniwindow.core.WindowSpring
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** Frame-clock adapter for MiniWindow Core. Renders changed pixels only. */
 class SpringAnimator(
     stiffness: Float = 200f,
     dampingRatio: Float = 0.75f,
+    restOffset: Double = 0.25,
+    restVelocity: Double = 1.0,
     private val onUpdate: (Float, Float) -> Unit,
     private val onEnd: () -> Unit = {}
 ) : Choreographer.FrameCallback {
     private val clock = Choreographer.getInstance()
-    private val spring = WindowSpring(stiffness, dampingRatio)
+    private val spring = WindowSpring(stiffness, dampingRatio, restOffset, restVelocity)
+    private var startNanos = -1L
     private var firstFrame = -1L
     private var generation = 0
-    private var lastX = 0
-    private var lastY = 0
+    private var lastX = 0f
+    private var lastY = 0f
     var isRunning = false
         private set
 
@@ -33,24 +35,25 @@ class SpringAnimator(
     ) {
         cancel()
         spring.reset(startX, endX, velocityX, startY, endY, velocityY)
+        startNanos = System.nanoTime()
         firstFrame = -1L
-        lastX = startX.roundToInt()
-        lastY = startY.roundToInt()
+        lastX = startX
+        lastY = startY
         isRunning = true
         clock.postFrameCallback(this)
     }
 
     override fun doFrame(frameTimeNanos: Long) {
         if (!isRunning) return
-        if (firstFrame < 0L) firstFrame = frameTimeNanos
+        if (firstFrame < 0L) {
+            val lead = (frameTimeNanos - startNanos).coerceIn(0L, 32_000_000L)
+            firstFrame = frameTimeNanos - lead
+        }
         val token = generation
         val done = spring.sample((frameTimeNanos - firstFrame).coerceAtLeast(0) * 1e-9)
-        val px = spring.x.roundToInt()
-        val py = spring.y.roundToInt()
-        // Consumers only move integer WindowManager coordinates.
-        if (done || lastX != px || lastY != py) {
-            lastX = px
-            lastY = py
+        if (done || abs(spring.x - lastX) >= 0.05f || abs(spring.y - lastY) >= 0.05f) {
+            lastX = spring.x
+            lastY = spring.y
             onUpdate(spring.x, spring.y)
         }
         if (token != generation) return
@@ -90,8 +93,10 @@ internal abstract class MiniWindowMotion(
     private var arrived = false
 
     private val spring = SpringAnimator(
-        stiffness = if (shrinking) 250f else 260f,
-        dampingRatio = 0.82f,
+        stiffness = if (shrinking) 300f else 310f,
+        dampingRatio = 0.85f,
+        restOffset = 0.85,
+        restVelocity = 18.0,
         onUpdate = { x, y ->
             centerX = x
             centerY = y

@@ -96,7 +96,6 @@ fun SidebarNotificationScreen(
                 SettingsGroup(stringResource(R.string.sidebar_group_global)) {
                     CompactSwitchRow(
                         title = stringResource(R.string.sidebar_group_global),
-                        subtitle = stringResource(R.string.sidebar_enable_subtitle),
                         checked = state.sidebarEnabled,
                         onCheckedChange = { enable ->
                             if (!enable) {
@@ -201,7 +200,6 @@ fun SidebarNotificationScreen(
                 SettingsGroup(stringResource(R.string.notify_group_bridge)) {
                     CompactSwitchRow(
                         title = stringResource(R.string.notify_enable),
-                        subtitle = stringResource(R.string.notify_enable_subtitle),
                         checked = state.notificationBridgeEnabled,
                         onCheckedChange = { enable ->
                             if (!enable) {

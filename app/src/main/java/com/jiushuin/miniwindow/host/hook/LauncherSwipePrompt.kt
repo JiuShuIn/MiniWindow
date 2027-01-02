@@ -2,10 +2,13 @@ package com.jiushuin.miniwindow.host.hook
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -19,17 +22,29 @@ import com.jiushuin.miniwindow.platform.systemDimenPx
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Owns a single launcher overlay. Only look up Recents when attaching a new view. */
+/** Owns at most one small, non-interactive launcher overlay. */
 internal class LauncherSwipePrompt(private val recentsFor: (Any) -> View?) {
     private companion object {
         const val PROMPT_WIDTH_DP = 220f
         const val PROMPT_HEIGHT_DP = 116f
         const val TYPE_NAVIGATION_BAR_PANEL = 2024
         const val PRIVATE_FLAG_TRUSTED_OVERLAY = 0x20000000
+        const val RETIRE_DELAY_MS = 480L
+        val privateFlags = runCatching { WindowManager.LayoutParams::class.java.getField("privateFlags") }.getOrNull()
     }
 
-    private class Layer(val view: PromptView, val remove: () -> Unit)
+    private class Layer(val view: PromptView, val remove: () -> Unit) {
+        val configuration = Configuration(view.resources.configuration)
+    }
+    private val main = Handler(Looper.getMainLooper())
     private var attached: Layer? = null
+    private var parked: Layer? = null
+    private val retire = Runnable {
+        val old = parked ?: return@Runnable
+        parked = null
+        runCatching(old.remove).onFailure { HostLog.w("Prompt detach failed", it) }
+    }
+    private var preferredType = TYPE_NAVIGATION_BAR_PANEL
     private var fadingOut = false
     val visible get() = attached != null
     val current get() = attached?.view
@@ -37,7 +52,18 @@ internal class LauncherSwipePrompt(private val recentsFor: (Any) -> View?) {
     fun show(handler: Any): PromptView? {
         val layer = attached ?: run {
             val recents = recentsFor(handler) ?: return null
-            runCatching { attach(recents) }.getOrNull() ?: return null
+            val old = parked
+            if (old != null) main.removeCallbacks(retire)
+            if (old != null && old.view.isAttachedToWindow && old.view.context === recents.context &&
+                old.configuration == recents.resources.configuration &&
+                (old.view.parent !is ViewGroup || old.view.parent === recents.parent)
+            ) {
+                parked = null
+                old
+            } else {
+                if (old != null) retire.run()
+                runCatching { attach(recents) }.getOrNull() ?: return null
+            }
         }
         if (attached == null || fadingOut) {
             attached = layer
@@ -69,8 +95,11 @@ internal class LauncherSwipePrompt(private val recentsFor: (Any) -> View?) {
         attached = null
         fadingOut = false
         layer.view.animate().cancel()
-        layer.view.cancelAnimations()
-        runCatching(layer.remove).onFailure { HostLog.w("Prompt detach failed", it) }
+        layer.view.resetForReuse()
+        // Do not synchronously remove a WMS window in the middle of Quickstep's
+        // spring. A second swipe can reuse the same layer before the timeout.
+        parked = layer
+        main.postDelayed(retire, RETIRE_DELAY_MS)
     }
 
     private fun buildOverlayParams(type: Int, context: Context, statusBarH: Int): WindowManager.LayoutParams {
@@ -94,8 +123,7 @@ internal class LauncherSwipePrompt(private val recentsFor: (Any) -> View?) {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             fitInsetsTypes = 0
             runCatching {
-                val field = WindowManager.LayoutParams::class.java.getField("privateFlags")
-                field.setInt(this, field.getInt(this) or PRIVATE_FLAG_TRUSTED_OVERLAY)
+                privateFlags?.let { it.setInt(this, it.getInt(this) or PRIVATE_FLAG_TRUSTED_OVERLAY) }
             }
             title = "MiniWindowSwipePrompt"
         }
@@ -112,8 +140,11 @@ internal class LauncherSwipePrompt(private val recentsFor: (Any) -> View?) {
         }
         val wm = context.getSystemService(WindowManager::class.java)
         if (wm != null) {
-            for (type in intArrayOf(TYPE_NAVIGATION_BAR_PANEL, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)) {
+            val other = if (preferredType == TYPE_NAVIGATION_BAR_PANEL) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else TYPE_NAVIGATION_BAR_PANEL
+            for (type in intArrayOf(preferredType, other)) {
                 if (runCatching { wm.addView(view, buildOverlayParams(type, context, bar)) }.isSuccess) {
+                    preferredType = type
                     return Layer(view) { wm.removeViewImmediate(view) }
                 }
             }
@@ -261,7 +292,20 @@ internal class LauncherSwipePrompt(private val recentsFor: (Any) -> View?) {
             invalidate()
         }
 
-        fun cancelAnimations() {
+        fun resetForReuse() {
+            cancelAnimations()
+            alpha = 0f
+            scaleX = .9f
+            scaleY = .9f
+            isArmed = false
+            podScale = 1f
+            pulseProgress = 0f
+            pullFraction = 0f
+            parallaxX = 0f
+            invalidate()
+        }
+
+        private fun cancelAnimations() {
             pulseAnimator?.cancel()
             pulseAnimator = null
             bounceAnimator?.cancel()

@@ -23,6 +23,16 @@ blur-compose 包含适配后的 Android 渲染代码和噪声纹理。来源、�
 Apache 2.0 全文随源码保存在 blur-compose/src/main/assets/licenses/blur-compose/
 的 NOTICE.txt 和 LICENSE.txt。APK 中的对应路径为 assets/licenses/blur-compose/。
 
+字体资源
+
+Google Sans   https://github.com/googlefonts/googlesans
+Copyright 2025 The Google Sans Project Authors
+SIL Open Font License, Version 1.1
+
+Google Sans 可变字体打包在 app/src/main/res/font/google_sans.ttf。
+完整许可条款保存在 licenses/google-sans-ofl.txt，APK 中的对应路径为
+assets/licenses/miniwindow/google-sans-ofl.txt。
+
 平台与工具
 
 AndroidX、Compose、Kotlin、Kotlinx、JetBrains Annotations、Guava ListenableFuture

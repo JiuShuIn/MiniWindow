@@ -4,6 +4,25 @@
 
 Technical code changes, interface updates, and added tests per release, separated by kernel and companion app. For user-facing release highlights, see [Release Notes](changelog.en.md).
 
+## V1.2.1 · Build 107 (Kernel 95)
+
+Consolidated technical summary relative to V1.2.0 (`c56f424`, tag `V1.2.0`).
+
+### Kernel & System Runtime (Kernel 95)
+
+- **Version bump**: Bumped `miniWindowKernelBuild` from `90` to `95` in `app/build.gradle.kts`.
+- **Drag inertia & spring physics**: Added `NORMAL_DRAG_EDGE_FRACTION`, `DRAG_INERTIA_*` constants, `DragGlide`, `rubberBand()`, `Viewport.projectDragGlide()`, and `Viewport.cushionDragOffset()` in `WindowGeometry.kt`; added configurable `restOffset`/`restVelocity` to `WindowSpring.kt`; updated `SpringAnimator` in `WindowMotion.kt` to sub-pixel (`0.05f`) float updates with initial frame lead compensation and tuned `MiniWindowMotion` (`stiffness = 300/310`, `dampingRatio = 0.85`); integrated momentum glide with edge cushioning into `WindowScene.settleTopDrag()` and removed `slideUpAndClose()` / `MiniDrag.close()`.
+- **Multi-touch tracking & top pill geometry**: Updated `WindowDrag` and `CornerResize` in `WindowGestures.kt` to track the active pointer ID (`findPointerIndex`, `getRawX(index)`, `getXVelocity(pointerId)`); disabled `isMotionEventSplittingEnabled` on `WindowCard`, canceled delayed single-tap callbacks on drag start, and guarded interrupted multi-touch drags and `forwardingTouch` in `WindowScene.kt`; expanded top pill dimensions in `WindowLayout.kt` (`38dp` height) and `WindowControls.kt` (`128dp` max width, `46%` ratio, `28dp` popup top margin).
+- **Async virtual display & swipe handoff**: Added `VirtualDisplaySession.connectAsync()` backed by an idle-exiting daemon `ThreadPoolExecutor` (`MiniWindow-Display`), offloaded delayed teardown, and kept a main-looper fallback in `WindowScene.ensureVirtualDisplayAttached()`. Updated `LauncherSwipeHook.kt` (early prewarm ordering, per-gesture `DropMetrics`, 3-element short-side width cache synced with `WindowHostBinder.getSwipeConfiguration()`), `LauncherSwipeAnimation.kt` (`SpringFrame.owner` / `activeHandler()` isolation), `LauncherSwipePrompt.kt` (`480 ms` parked overlay reuse and preferred overlay type caching), `DisplayChangeObserver.kt` (`matchesScreen()` / `displayBounds()`), and `SystemTaskQuery.kt` (`inTransition() == false` fast path).
+- **Tests**: Expanded `MotionTest`, `WindowGeometryTest`, and `VirtualDisplaySessionTest`.
+
+### Companion App, UI & Website (Build 107)
+
+- **Version bump**: Bumped `miniWindowVersion` to `1.2.1` and `miniWindowBuild` to `107` in `app/build.gradle.kts`.
+- **Google Sans typography & licensing**: Bundled `app/src/main/res/font/google_sans.ttf`, `google_sans_family.xml`, and `licenses/google-sans-ofl.txt`; added `ui/AppTypography.kt` (`GoogleSansFontFamily`) and `blurTypography(fontFamily)` in `blur-compose/BlurTheme.kt`; wired through `MiniWindowApp.kt`, `themes.xml`, `view_picker_grid.xml`, `item_picker_app.xml`, `AppAlphabetIndex.kt`, `NOTICE`, and `AboutScreen.kt`.
+- **Settings UI cleanup & Home banners**: Removed redundant secondary summaries across `WindowLayoutScreen`, `FrameRateSettingsScreen`, `SidebarNotificationScreen`, `AppearanceScreen`, `PermissionsServiceScreen`, and `AboutScreen` (made `RadioSettingRow.summary` nullable in `BlurContainers.kt` and pruned unused EN/ZH strings). Added dismissible `StarPromptBanner` (`ic_github.xml`, `PrefKeys.STAR_BANNER_DISMISSED`) and the website-driven remote notice subsystem `update/RemoteNotice.kt` (`RemoteNoticeParser`, `RemoteNoticeController`, `RemoteNoticeManager`, exposing `MiniJsonReader` from `UpdateParser.kt`, wired into `MiniWindowApplication`, `AppPreferences`, `MiniWindowState`, and `HomeScreen`), plus `RemoteNoticeTest`.
+- **Website & media**: Refreshed bilingual screenshots in `docx/media/`, showcase assets (`web/public/showcase/`, `web/src/assets/screens/`, `showcaseManifest.ts`), upgraded the mobile header flyout (`Header.astro`, `BaseLayout.astro`, `global.css`, `docs.css`), updated `FALLBACK_VERSION` in `web/src/data/project.ts`, and added inactive `web/public/app/notice.json` (`enabled: false`), the `robots.txt` `/app/` disallow rule, and `_headers` caching policy.
+
 ## V1.2.0 · Build 95 (Kernel 90)
 
 Consolidated technical summary relative to V1.1.0 (`9b896f6`, tag `V1.1.0`).

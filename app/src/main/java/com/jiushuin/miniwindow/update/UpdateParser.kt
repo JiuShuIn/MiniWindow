@@ -291,15 +291,23 @@ internal object UpdateParser {
 }
 
 /** Minimal pure-Kotlin RFC-8259 JSON parser so JVM unit tests need no org.json dependency. */
-private class MiniJsonReader(private val text: String) {
+internal class MiniJsonReader(private val text: String) {
     private var index = 0
 
     fun parseValue(): Any? {
+        val value = readValue(0)
+        skipWhitespace()
+        require(index == text.length) { "Unexpected data after JSON" }
+        return value
+    }
+
+    private fun readValue(depth: Int): Any? {
+        require(depth <= 64) { "JSON is too deeply nested" }
         skipWhitespace()
         if (index >= text.length) error("Unexpected end of JSON")
         return when (text[index]) {
-            '{' -> parseObject()
-            '[' -> parseArray()
+            '{' -> parseObject(depth)
+            '[' -> parseArray(depth)
             '"' -> parseString()
             't' -> parseLiteral("true", true)
             'f' -> parseLiteral("false", false)
@@ -308,7 +316,7 @@ private class MiniJsonReader(private val text: String) {
         }
     }
 
-    private fun parseObject(): Map<String, Any?> {
+    private fun parseObject(depth: Int): Map<String, Any?> {
         index++ // '{'
         val map = linkedMapOf<String, Any?>()
         skipWhitespace()
@@ -323,7 +331,7 @@ private class MiniJsonReader(private val text: String) {
             skipWhitespace()
             if (index >= text.length || text[index] != ':') error("Expected ':'")
             index++
-            map[key] = parseValue()
+            map[key] = readValue(depth + 1)
             skipWhitespace()
             if (index >= text.length) error("Unterminated object")
             when (text[index]) {
@@ -337,7 +345,7 @@ private class MiniJsonReader(private val text: String) {
         }
     }
 
-    private fun parseArray(): List<Any?> {
+    private fun parseArray(depth: Int): List<Any?> {
         index++ // '['
         val list = mutableListOf<Any?>()
         skipWhitespace()
@@ -346,7 +354,7 @@ private class MiniJsonReader(private val text: String) {
             return list
         }
         while (true) {
-            list.add(parseValue())
+            list.add(readValue(depth + 1))
             skipWhitespace()
             if (index >= text.length) error("Unterminated array")
             when (text[index]) {
@@ -378,13 +386,16 @@ private class MiniJsonReader(private val text: String) {
                     't' -> out.append('\t')
                     'u' -> {
                         if (index + 4 > text.length) error("Invalid unicode escape")
-                        val code = text.substring(index, index + 4).toInt(16)
+                        var code = 0
+                        repeat(4) {
+                            code = code * 16 + (text[index++].digitToIntOrNull(16) ?: error("Invalid unicode escape"))
+                        }
                         out.append(code.toChar())
-                        index += 4
                     }
                     else -> error("Unknown escape: \\$esc")
                 }
             } else {
+                require(ch >= ' ') { "Unescaped control character" }
                 out.append(ch)
             }
         }
@@ -400,22 +411,27 @@ private class MiniJsonReader(private val text: String) {
     private fun parseNumber(): Number {
         val start = index
         if (text[index] == '-') index++
-        while (index < text.length && text[index] in '0'..'9') index++
+        if (text.getOrNull(index) == '0') index++ else readDigits()
         var isFloat = false
         if (index < text.length && text[index] == '.') {
             isFloat = true
             index++
-            while (index < text.length && text[index] in '0'..'9') index++
+            readDigits()
         }
         if (index < text.length && (text[index] == 'e' || text[index] == 'E')) {
             isFloat = true
             index++
             if (index < text.length && (text[index] == '+' || text[index] == '-')) index++
-            while (index < text.length && text[index] in '0'..'9') index++
+            readDigits()
         }
         val token = text.substring(start, index)
-        if (token.isEmpty()) error("Invalid number")
-        return if (isFloat) token.toDouble() else token.toLong()
+        return if (isFloat) token.toDouble().also { require(it.isFinite()) } else token.toLong()
+    }
+
+    private fun readDigits() {
+        val start = index
+        while (index < text.length && text[index] in '0'..'9') index++
+        require(index > start) { "Expected digits" }
     }
 
     private fun skipWhitespace() {

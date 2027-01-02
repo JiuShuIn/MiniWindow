@@ -4,6 +4,16 @@
 
 This page highlights formal releases. For technical code changes per release, see the [Changelog](build-log.en.md).
 
+## V1.2.1
+
+This release refines floating-window drag inertia and touch responsiveness, speeds up virtual display creation and launcher swipe-up handoffs, adopts Google Sans as the default typeface, streamlines settings screens, and refreshes website showcase assets. Because this release updates the system kernel (Kernel 90 → 95), save your work and reboot after upgrading from V1.2.0.
+
+- **Drag inertia & touch responsiveness**: Added viscous momentum glide with smooth edge cushioning when releasing normal floating windows, tuned mini-window and spring settle speeds, improved multi-touch pointer tracking and tap-vs-drag arbitration during drag/resize, enlarged the top 3-dot pill touch target, and removed the accidental mini-window drag-to-top-edge close gesture.
+- **Faster virtual display & swipe-up handoff**: Moved virtual display creation and delayed teardown to an on-demand background worker, prioritized swipe prewarm ahead of prompt attachment on fast flings, reused the swipe prompt overlay across consecutive swipes, and skipped redundant transition-tree walks when idle.
+- **Google Sans default typography**: Bundled the Google Sans variable font (SIL OFL 1.1) across Jetpack Compose screens and native sidebar/picker views, with the offline license text viewable under **About**.
+- **Streamlined settings & home bottom card**: Removed redundant secondary descriptions across settings screens (keeping visual illustrations in **Gesture guide**); added a dismissible GitHub Star card on the home screen and support for optional website-driven announcement notices; **Auto-check for updates** is enabled by default while **Auto-download** remains opt-in.
+- **Website & docs refresh**: Updated bilingual documentation screenshots, showcase animations, and the mobile navigation menu on the official website.
+
 ## V1.2.0
 
 Happy New Year! This is our first release of 2027! This release adds automatic in-app updates, dark mode switching, and smart rotate-button visibility, along with preserved notification actions, adaptive sidebar layout, and improved swipe-up handoff stability. Updating is strongly recommended so you can quickly receive future updates directly inside the app. Because this release updates the system kernel, save your work and reboot after upgrading from V1.1.0.

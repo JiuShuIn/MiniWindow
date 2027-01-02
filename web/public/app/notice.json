@@ -1,0 +1,22 @@
+{
+  "enabled": false,
+  "id": "",
+  "tone": "release",
+  "dismissible": true,
+  "minVersionCode": 0,
+  "maxVersionCode": 0,
+  "expiresAt": "",
+  "badge": {
+    "zh": "",
+    "en": ""
+  },
+  "title": {
+    "zh": "",
+    "en": ""
+  },
+  "body": {
+    "zh": "",
+    "en": ""
+  },
+  "action": null
+}

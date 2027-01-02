@@ -10,7 +10,12 @@ import kotlin.math.sqrt
  * Closed form of a damped spring. Both coordinates share one time basis, so
  * dropped frames do not slow the clock or require catch-up integration.
  */
-class WindowSpring(stiffness: Float, dampingRatio: Float) {
+class WindowSpring(
+    stiffness: Float,
+    dampingRatio: Float,
+    private val restOffset: Double = 0.25,
+    private val restVelocity: Double = 1.0,
+) {
     private val speed = sqrt(stiffness.toDouble())
     private val decay = speed * dampingRatio
     private val frequency = sqrt(abs(stiffness - decay * decay))
@@ -78,7 +83,7 @@ class WindowSpring(stiffness: Float, dampingRatio: Float) {
         val offset = axis.distance * positionFactor + axis.initialVelocity * velocityFactor
         val velocity = axis.initialVelocity * speedFactor - speed * speed * axis.distance * velocityFactor
         // Below a quarter pixel of remaining motion at rest, snap to the exact target.
-        val resting = abs(offset) < 0.25 && abs(velocity) < 1.0
+        val resting = abs(offset) < restOffset && abs(velocity) < restVelocity
         axis.value = if (resting) axis.target else (axis.target + offset).toFloat()
         return resting
     }

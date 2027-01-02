@@ -19,6 +19,9 @@ import android.view.WindowInsets
 import de.robv.android.xposed.XposedHelpers
 import com.jiushuin.miniwindow.host.hook.HostLog
 import com.jiushuin.miniwindow.host.hook.loadClass
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** Exclusively owns the producer surface and virtual display. TextureView owns the consumer. */
 internal class VirtualDisplaySession(private val context: Context = AndroidHostServices.systemContext) {
@@ -27,6 +30,8 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
     private var size: Size? = null
     private var display: VirtualDisplay? = null
     private var producer: Surface? = null
+    @Volatile private var pending: Opening? = null
+    val connecting get() = pending != null
     private var previousOutput: Surface? = null
     private var removeInsets: (() -> Unit)? = null
     var providesStatusInset = false
@@ -41,7 +46,57 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
     }
     fun cancelCapture() = copy.cancel()
 
-    @SuppressLint("WrongConstant")
+    // Build the producer wrapper while the view still owns a live texture. The worker
+    // only touches its own Surface and display, never the view or the live session.
+    fun connectAsync(
+        texture: SurfaceTexture, width: Int, height: Int, density: Int,
+        ready: (Result<Int>) -> Unit,
+    ) {
+        check(!connecting && !attached)
+        require(width > 0 && height > 0 && density > 0)
+        val job = Opening(Surface(texture), Size(width, height, density), ready)
+        pending = job
+        try {
+            displayWorker.execute(job)
+        } catch (error: RuntimeException) {
+            pending = null
+            job.output.release()
+            throw error
+        }
+    }
+
+    private inner class Opening(
+        val output: Surface, val requested: Size, val ready: (Result<Int>) -> Unit,
+    ) : Runnable {
+        override fun run() {
+            if (pending !== this) return output.release()
+            val result = runCatching { createDisplay(output, requested, 0f) }
+            if (pending !== this || !mainHandler.post { publish(result) }) discard(result.getOrNull(), output)
+        }
+
+        private fun publish(result: Result<VirtualDisplay>) {
+            if (pending !== this) {
+                displayWorker.execute { discard(result.getOrNull(), output) }
+                return
+            }
+            pending = null
+            val accepted = result.mapCatching { owned ->
+                check(owned.display.isValid && output.isValid)
+                adopt(owned, output, requested)
+            }
+            if (accepted.isFailure) discard(result.getOrNull(), output)
+            ready(accepted)
+        }
+    }
+
+    private fun adopt(owned: VirtualDisplay, output: Surface, requested: Size): Int {
+        val id = owned.display.displayId
+        display = owned
+        producer = output
+        size = requested
+        return id
+    }
+
     fun connect(
         texture: SurfaceTexture,
         width: Int,
@@ -49,14 +104,27 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
         density: Int,
         minRefreshRateHz: Float = 0f,
     ): Int {
-        check(display == null && producer == null)
+        check(!connecting && !attached)
         require(width > 0 && height > 0 && density > 0)
+        val requested = Size(width, height, density)
+        val output = Surface(texture)
+        return try {
+            adopt(createDisplay(output, requested, minRefreshRateHz), output, requested)
+        } catch (failed: Throwable) {
+            output.release()
+            throw failed
+        }
+    }
+
+    @SuppressLint("WrongConstant")
+    private fun createDisplay(output: Surface, requested: Size, minRefreshRateHz: Float): VirtualDisplay {
+        val (width, height, density) = requested
         val screens = context.getSystemService(DisplayManager::class.java)
         val name = "MiniWindow-" + android.os.SystemClock.elapsedRealtimeNanos()
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
             (if (system) 1 shl 10 else 0) // TRUSTED is reserved for the system host
-        val output = Surface(texture)
+        var created: VirtualDisplay? = null
         try {
             // Bind at creation to avoid a second display change before the first task.
             // The normal unbound path remains available for incompatible ROMs.
@@ -72,18 +140,16 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
                 }.getOrNull()
             }
             val owned = bound ?: checkNotNull(screens.createVirtualDisplay(name, width, height, density, null, flags))
-            display = owned
-            producer = output
+            created = owned
             val id = owned.display.displayId
             check(id > Display.DEFAULT_DISPLAY)
             if (system) runCatching {
                 XposedHelpers.callMethod(AndroidHostServices.windowManager, "setDisplayImePolicy", id, 1)
             }.onFailure { HostLog.w("IME fallback unavailable for display $id", it) }
             if (bound == null) owned.surface = output
-            size = Size(width, height, density)
-            return id
+            return owned
         } catch (failed: Throwable) {
-            if (display == null) output.release() else release(prewarmOnly = true)
+            runCatching { created?.release() }
             throw failed
         }
     }
@@ -233,6 +299,11 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
     }
 
     fun release(prewarmOnly: Boolean = false) {
+        pending?.let { job ->
+            pending = null
+            // A running job checks its identity before publishing, even after a reopen.
+            if (displayWorker.remove(job)) job.output.release()
+        }
         val owned = display ?: return
         stopOutputAfterMove()
         val output = producer
@@ -245,17 +316,30 @@ internal class VirtualDisplaySession(private val context: Context = AndroidHostS
         if (repairPrimary) runCatching { SystemTaskController.requestWmsTraversal() }
         // Wait for the previous WM surface transaction to settle before dropping its output.
         mainHandler.postDelayed({
-            runCatching { owned.release() }
-            runCatching { output?.release() }
-            runCatching { oldOutput?.release() }
-            if (repairPrimary) {
-                mainHandler.removeCallbacks(reconcile)
-                mainHandler.postDelayed(reconcile, 160L)
+            displayWorker.execute {
+                runCatching { owned.release() }
+                runCatching { output?.release() }
+                runCatching { oldOutput?.release() }
+                if (repairPrimary) {
+                    mainHandler.removeCallbacks(reconcile)
+                    mainHandler.postDelayed(reconcile, 160L)
+                }
             }
         }, 120L)
     }
 
     private companion object {
+        // Serialize display creation without competing with a slow task screenshot.
+        // The worker exits when idle. No permanently running thread or polling.
+        private val displayWorker = ThreadPoolExecutor(
+            0, 1, 10L, TimeUnit.SECONDS, LinkedBlockingQueue()
+        ) { work -> Thread(work, "MiniWindow-Display").apply { isDaemon = true } }
+
+        private fun discard(owned: VirtualDisplay?, output: Surface) {
+            runCatching { owned?.release() }
+            output.release()
+        }
+
         private val reconcile = Runnable { SystemTaskController.verifyDefaultDisplayInputClean() }
         private var reportedFallback = false
         private val providerType by lazy { loadClass("android.view.InsetsFrameProvider") }

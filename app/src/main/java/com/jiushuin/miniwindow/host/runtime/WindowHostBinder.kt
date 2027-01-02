@@ -201,11 +201,16 @@ internal object WindowHostBinder : IWindowHost.Stub() {
         // Cache the user's preference against the short side. Quickstep can
         // return to a portrait or landscape home after this asynchronous call.
         val width = minOf(w, h)
+        val height = maxOf(w, h)
         val options = WindowRuntime.options
+        val preferred = if (DisplayChangeObserver.matchesScreen(width, height, dm.densityDpi)) {
+            WindowRuntime.preferredPortraitWidthPx
+        } else 0
         widths[0] = WindowGeometry.initialSize(
-            width, maxOf(w, h), dm.density, false, options, WindowRuntime.preferredPortraitWidthPx,
+            width, height, dm.density, false, options, preferred,
         ).width
         widths[1] = (width * options.landscapeScale).roundToInt()
+        if (widths.size > 2) widths[2] = width
         return HostStrings.languageTag
     }
 }

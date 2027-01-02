@@ -1,6 +1,7 @@
 package com.jiushuin.miniwindow.host.runtime
 
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.util.DisplayMetrics
 import android.view.Display
@@ -13,16 +14,14 @@ internal object DisplayChangeObserver : DisplayManager.DisplayListener {
     private val clients = mutableSetOf<WindowScene>()
     private var rotation = -1
     private val metrics = DisplayMetrics()
-    private var shortSide = 0
-    private var longSide = 0
-    private var densityDpi = 0
+    private class Screen(val shortSide: Int, val longSide: Int, val densityDpi: Int)
+    @Volatile private var screenSize: Screen? = null
     private var checkQueued = false
     private val checkMetrics = Runnable {
         checkQueued = false
         val screen = AndroidHostServices.displayManager.getDisplay(Display.DEFAULT_DISPLAY)
         if (screen != null && clients.isNotEmpty() && readMetrics(screen)) {
-            width = if (portraitRotation(rotation)) shortSide else longSide
-            WindowRuntime.preferredPortraitWidthPx = 0
+            updateWidth()
             clients.toList().forEach { it.screenMetricsChanged() }
             HiddenDockController.onHiddenDockScreenOrientationChanged()
         }
@@ -35,13 +34,23 @@ internal object DisplayChangeObserver : DisplayManager.DisplayListener {
         display.getRealMetrics(metrics)
         val small = minOf(metrics.widthPixels, metrics.heightPixels)
         val large = maxOf(metrics.widthPixels, metrics.heightPixels)
-        if (small <= 0 || metrics.densityDpi <= 0 ||
-            (small == shortSide && large == longSide && densityDpi == metrics.densityDpi)
-        ) return false
-        shortSide = small
-        longSide = large
-        densityDpi = metrics.densityDpi
+        if (small <= 0 || metrics.densityDpi <= 0 || matchesScreen(small, large, metrics.densityDpi)) return false
+        // Also invalidate sizes when the screen changed while no window was listening.
+        WindowRuntime.preferredPortraitWidthPx = 0
+        screenSize = Screen(small, large, metrics.densityDpi)
         return true
+    }
+
+    fun matchesScreen(shortSide: Int, longSide: Int, densityDpi: Int): Boolean {
+        val current = screenSize ?: return false
+        return shortSide == current.shortSide && longSide == current.longSide && densityDpi == current.densityDpi
+    }
+
+    // The scene chooses axes using its own rotation, including during a fixed-orientation turn.
+    fun displayBounds(): Rect? {
+        val current = screenSize ?: return null
+        if (clients.isEmpty() || rotation < 0) return null
+        return Rect(0, 0, current.shortSide, current.longSide)
     }
 
     private fun scheduleMetricsCheck() {
@@ -82,8 +91,10 @@ internal object DisplayChangeObserver : DisplayManager.DisplayListener {
     }
 
     private fun updateWidth() {
-        width = runCatching { AndroidHostServices.windowManager.maximumWindowMetrics.bounds.width() }
-            .getOrElse { AndroidHostServices.systemUiContext.resources.displayMetrics.widthPixels }
+        val current = screenSize
+        width = if (current != null && rotation >= 0) {
+            if (portraitRotation(rotation)) current.shortSide else current.longSide
+        } else AndroidHostServices.systemUiContext.resources.displayMetrics.widthPixels
     }
 
     override fun onDisplayChanged(displayId: Int) {

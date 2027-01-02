@@ -20,8 +20,7 @@
   --nav-pill-bg: rgba(15, 23, 42, 0.045);
   --nav-pill-active: #ffffff;
   --nav-pill-shadow: 0 1px 3px rgba(15, 23, 42, 0.09), 0 0 0 1px rgba(15, 23, 42, 0.05);
-  --drawer-scrim: rgba(15, 23, 42, 0.34);
-  --drawer-panel-bg: rgba(248, 250, 252, 0.8);
+  --mobile-flyout-bg: rgba(248, 250, 252, 0.78);
   --device-bezel: #dfe6f0;
   --device-rim: rgba(15, 23, 42, 0.16);
   --device-edge: #cbd5e1;
@@ -51,8 +50,7 @@
   --nav-pill-bg: rgba(242, 244, 247, 0.06);
   --nav-pill-active: #1b2533;
   --nav-pill-shadow: 0 1px 4px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(242, 244, 247, 0.09);
-  --drawer-scrim: rgba(0, 0, 0, 0.6);
-  --drawer-panel-bg: rgba(11, 15, 21, 0.78);
+  --mobile-flyout-bg: rgba(11, 15, 21, 0.76);
   --device-bezel: #1d2633;
   --device-rim: rgba(242, 244, 247, 0.16);
   --device-edge: #2c3849;
@@ -151,7 +149,7 @@
   position: fixed;
   inset-inline: 0;
   top: 0;
-  z-index: 50;
+  z-index: 80;
   padding-top: var(--safe-top);
   border-bottom: 1px solid transparent;
   transition: border-color 0.25s ease;
@@ -311,6 +309,69 @@
   box-shadow: var(--nav-pill-shadow);
 }
 
+/* Mobile Apple-Style Morphing Toggle & Full-Screen Top-Down Flyout */
+.mw-menu-bars {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.mw-menu-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1.6px;
+  margin-top: -0.8px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+
+.mw-menu-bar-top {
+  transform: translate3d(0, -3.6px, 0);
+}
+
+.mw-menu-bar-bottom {
+  transform: translate3d(0, 3.6px, 0);
+}
+
+.mw-menu-toggle[aria-expanded="true"] .mw-menu-bar-top {
+  transform: translate3d(0, 0, 0) rotate(45deg);
+}
+
+.mw-menu-toggle[aria-expanded="true"] .mw-menu-bar-bottom {
+  transform: translate3d(0, 0, 0) rotate(-45deg);
+}
+
+@media (max-width: 767px) {
+  .mw-header[data-menu-open="true"] {
+    border-bottom-color: transparent;
+  }
+
+  .mw-header[data-menu-open="true"]::before {
+    background-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .mw-header [data-header-brand] {
+    transition: opacity 0.24s ease;
+  }
+
+  .mw-header[data-menu-open="true"] [data-header-brand] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .mw-header[data-menu-open="true"] .mw-menu-toggle {
+    border-color: transparent;
+    background-color: transparent;
+  }
+}
+
 .mw-sidebar-root {
   position: fixed;
   inset: 0;
@@ -318,57 +379,67 @@
   overflow: clip;
   pointer-events: none;
   visibility: hidden;
-  transition: visibility 0.28s ease;
+  transition: visibility 0s linear 0.36s;
 }
 
 .mw-sidebar-root[data-open="true"] {
   pointer-events: auto;
   visibility: visible;
-}
-
-.mw-sidebar-backdrop {
-  position: absolute;
-  inset: 0;
-  background-color: var(--drawer-scrim);
-  opacity: 0;
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  touch-action: none;
-  transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.mw-sidebar-root[data-open="true"] .mw-sidebar-backdrop {
-  opacity: 1;
+  transition: visibility 0s linear 0s;
 }
 
 .mw-sidebar-panel {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  width: min(82vw, 312px);
-  padding-top: var(--safe-top);
-  padding-bottom: max(1.25rem, var(--safe-bottom));
-  padding-right: var(--safe-right);
-  background-color: var(--drawer-panel-bg);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  border-left: 1px solid var(--border-hairline);
-  box-shadow: -16px 0 48px -20px rgba(0, 0, 0, 0.35);
-  transform: translate3d(100%, 0, 0);
+  background-color: var(--mobile-flyout-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  clip-path: inset(0 0 100% 0);
+  opacity: 0;
   touch-action: manipulation;
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.mw-sidebar-panel > div {
-  touch-action: manipulation;
-  overscroll-behavior: contain;
+  will-change: clip-path, opacity;
+  transition:
+    clip-path 0.34s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.22s ease 0.08s;
 }
 
 .mw-sidebar-root[data-open="true"] .mw-sidebar-panel {
+  clip-path: inset(0 0 0% 0);
+  opacity: 1;
+  transition:
+    clip-path 0.44s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.2s ease 0s;
+}
+
+.mw-flyout-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: manipulation;
+  padding-top: calc(4.75rem + var(--safe-top));
+  padding-bottom: max(2rem, calc(var(--safe-bottom) + 1.5rem));
+  padding-left: max(2rem, calc(var(--safe-left) + 1.5rem));
+  padding-right: max(2rem, calc(var(--safe-right) + 1.5rem));
+}
+
+.mw-flyout-item {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0);
+  transition:
+    opacity 0.16s ease,
+    transform 0.2s ease;
+}
+
+.mw-sidebar-root[data-open="true"] .mw-flyout-item {
+  opacity: 1;
   transform: translate3d(0, 0, 0);
+  transition:
+    opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1) calc(75ms + var(--i, 0) * 40ms),
+    transform 0.4s cubic-bezier(0.22, 1, 0.36, 1) calc(75ms + var(--i, 0) * 40ms);
 }
 
 /* ==========================================================================
@@ -569,7 +640,7 @@
   width: clamp(192px, 23.5vw, 312px);
   aspect-ratio: 9 / 20;
   padding: 7px;
-  border-radius: clamp(2rem, 3.2vw, 2.75rem);
+  border-radius: 12% / 5.4%;
   background-color: var(--device-bezel);
   box-shadow:
     inset 0 0 0 1px var(--device-rim),
@@ -609,7 +680,6 @@
   .mw-cinema-phone {
     width: min(54vw, 218px, calc(52svh * 0.45));
     padding: 6px;
-    border-radius: 1.95rem;
   }
 }
 
@@ -642,15 +712,9 @@
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: clamp(1.62rem, 2.7vw, 2.3rem);
+  border-radius: 10% / 4.4%;
   overflow: hidden;
   background-color: var(--bg-subtle);
-}
-
-@media (max-width: 767px) {
-  .mw-cinema-screen {
-    border-radius: 1.65rem;
-  }
 }
 
 .mw-cinema-layer {
@@ -895,7 +959,7 @@
    ========================================================================== */
 .device-shell {
   position: relative;
-  border-radius: 2.5rem;
+  border-radius: 12% / 5.58%;
   padding: 0.45rem;
   background-color: var(--device-bezel);
   box-shadow:
@@ -906,7 +970,7 @@
 .device-screen {
   position: relative;
   overflow: hidden;
-  border-radius: 2.1rem;
+  border-radius: 10% / 4.5%;
   background-color: var(--bg-subtle);
 }
 
@@ -1067,7 +1131,6 @@
 @media (max-width: 639px) {
   .mw-carousel-card .device-shell {
     padding: 0.32rem;
-    border-radius: 1.75rem;
     box-shadow:
       inset 0 0 0 1px var(--device-rim),
       0 16px 36px -14px rgba(15, 23, 42, 0.22),
@@ -1079,10 +1142,6 @@
       inset 0 0 0 1px var(--device-rim),
       0 18px 40px -14px rgba(0, 0, 0, 0.6),
       0 6px 16px -8px rgba(0, 0, 0, 0.42);
-  }
-
-  .mw-carousel-card .device-screen {
-    border-radius: 1.45rem;
   }
 }
 
@@ -1134,7 +1193,12 @@
     transition: none !important;
   }
 
-  .mw-github-popover {
+  .mw-github-popover,
+  .mw-sidebar-root,
+  .mw-sidebar-panel,
+  .mw-flyout-item,
+  .mw-menu-bar,
+  .mw-header [data-header-brand] {
     transition: none !important;
   }
 }
